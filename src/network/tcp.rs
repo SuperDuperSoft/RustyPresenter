@@ -72,6 +72,20 @@ async fn serve(app: Weak<App>, stream: tokio::net::TcpStream, from: Option<(std:
     serve_lines(app, r, w, from).await;
 }
 
+/// Whether a password try from `ip` may go ahead: none from there was wrong in the last `WRONG_WAIT`, and none is
+/// being checked. The try is noted as it starts (`Some(when)`), so tries sent on several connections at once are
+/// not all checked before the first wrong one is known. `None`: too soon.
+fn take_turn(wrong: &Wrong, ip: std::net::IpAddr) -> Option<Option<std::time::Instant>> {
+    let mut wrong = wrong.lock().unwrap_or_else(|e| e.into_inner());
+    if wrong.get(&ip).is_some_and(|at| at.elapsed() < WRONG_WAIT) { return None }
+    // Many addresses (IPv6 hands out plenty): only the recent ones matter. Clearing them all, as before, let a
+    // guesser with 257 addresses wipe out its own waits.
+    if wrong.len() > 256 { wrong.retain(|_, at| at.elapsed() < WRONG_WAIT) }
+    let now = std::time::Instant::now();
+    wrong.insert(ip, now);
+    Some(Some(now))
+}
+
 /// Whether `line` gives a password (`password …` or `pass …`).
 fn is_password(line: &str) -> bool {
     line.split_whitespace().next().is_some_and(|v| v.eq_ignore_ascii_case("password") || v.eq_ignore_ascii_case("pass"))
@@ -94,19 +108,23 @@ async fn serve_lines(app: Weak<App>, r: impl AsyncRead + Unpin, mut w: impl Asyn
             let text = String::from_utf8_lossy(line).trim().to_string();
             if !is_password(&text) {
                 answer(&app, &text, &mut session)
-            } else if from.as_ref().is_some_and(|(ip, wrong)| wrong.lock().unwrap_or_else(|e| e.into_inner()).get(ip).is_some_and(|at| at.elapsed() < WRONG_WAIT)) {
-                reply("ERR too fast: wait a second and try again")
-            } else {
+            } else if let Some(began) = from.as_ref().map_or(Some(None), |(ip, wrong)| take_turn(wrong, *ip)) {
                 // The check is slow on purpose (thousands of hash rounds): off the async workers.
                 let mut s = std::mem::take(&mut session);
                 let Ok((out, s)) = tokio::task::spawn_blocking(move || { let out = answer(&app, &text, &mut s); (out, s) }).await else { return };
                 session = s;
-                if out.text.starts_with("ERR wrong password") && let Some((ip, wrong)) = &from {
+                if let (Some((ip, wrong)), Some(began)) = (&from, began) {
                     let mut wrong = wrong.lock().unwrap_or_else(|e| e.into_inner());
-                    if wrong.len() > 256 { wrong.clear() }
-                    wrong.insert(*ip, std::time::Instant::now());
+                    if out.text.starts_with("ERR wrong password") {
+                        wrong.insert(*ip, std::time::Instant::now());
+                    } else if wrong.get(ip) == Some(&began) {
+                        // Not wrong: this address is not held up after all.
+                        wrong.remove(ip);
+                    }
                 }
                 out
+            } else {
+                reply("ERR too fast: wait a second and try again")
             }
         };
         if reply.text.starts_with("ERR wrong password") { tokio::time::sleep(std::time::Duration::from_secs(1)).await }
@@ -313,6 +331,15 @@ mod tests {
         assert_eq!(talk(&app, from(), "password nope\r\n").await, ["ERR wrong password"]);
         assert!(wrong.lock().unwrap().contains_key(&guesser), "noted for the next connection");
         assert_eq!(talk(&app, from(), "pass lights\r\nping\r\n").await, ["OK", "OK pong"], "a second later the right one works");
+    }
+
+    #[test]
+    fn a_try_is_counted_as_it_starts_so_tries_at_once_get_one_turn() {
+        let wrong = Wrong::default();
+        let ip: std::net::IpAddr = "192.168.1.66".parse().unwrap();
+        assert!(take_turn(&wrong, ip).is_some_and(|b| b.is_some()), "the first try goes ahead");
+        assert_eq!(take_turn(&wrong, ip), None, "a second one sent meanwhile, on another connection, waits");
+        assert!(take_turn(&wrong, "192.168.1.30".parse().unwrap()).is_some(), "another address does not");
     }
 
     #[tokio::test]
