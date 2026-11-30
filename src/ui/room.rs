@@ -318,7 +318,13 @@ struct FramePace {
     queued: Cell<bool>,
     /// When the last step ran.
     last: Cell<Option<std::time::Instant>>,
+    /// The monitor's refresh time and when it was asked: asking Windows reads the display settings, too slow to do
+    /// for every frame of a fade on the slow computers this is for.
+    period: Cell<Option<(std::time::Instant, Duration)>>,
 }
+
+/// How long a monitor's refresh time is kept before it is asked again (the window may move to another monitor).
+const PERIOD_KEPT: Duration = Duration::from_secs(2);
 
 impl Inner {
     /// Handles everything that arrived from other threads.
@@ -421,8 +427,12 @@ impl Inner {
     /// The refresh time of the monitor this window is on (60 Hz when it cannot be told).
     fn refresh(&self) -> Duration {
         use slint::winit_030::WinitWindowAccessor;
+        let now = std::time::Instant::now();
+        if let Some((at, p)) = self.pace.period.get() && now.saturating_duration_since(at) < PERIOD_KEPT { return p }
         let mhz = self.ui.window().with_winit_window(|w| w.current_monitor().and_then(|m| m.refresh_rate_millihertz())).flatten();
-        super::fade::refresh_period(mhz)
+        let p = super::fade::refresh_period(mhz);
+        self.pace.period.set(Some((now, p)));
+        p
     }
 
     /// The size layers are prepared at: the room monitor's, else the window's; smaller, with the same shape, when
@@ -811,6 +821,9 @@ impl Room {
         let weak = ui.as_weak();
         // The room is the one window that waits for its monitor's refresh: the projector never tears.
         let surface = VideoSurface::attach(&ui, video::drawing(), true, move |img| if let Some(ui) = weak.upgrade() { ui.set_video_frame(img.unwrap_or_default()) });
+        // A copy on another screen counts its frames apart: added to the audience screen's, two screens drawing 30
+        // a second each looked like one drawing 60, and light mode never saw the computer struggle.
+        if mirror { surface.set_label("mirror") }
         let (tx, reports) = std::sync::mpsc::channel();
         let mut audio = video::players(mpv.clone(), tx.clone());
         audio.options = Options { vo: "null", ..Options::default() };

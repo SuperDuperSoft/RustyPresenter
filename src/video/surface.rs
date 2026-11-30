@@ -72,6 +72,9 @@ pub struct VideoSurface {
     after_frame: RefCell<Option<Rc<dyn Fn()>>>,
     /// A tap taken away, freed in the next frame (its GL objects need the context current).
     old_taps: RefCell<Vec<crate::record::gl::GlCapture>>,
+    /// The name its frames are counted under (`ui::perf`): "room" for the audience screen, "mirror" for a copy of
+    /// it on another screen, so light mode and the frame rate judge the audience screen alone.
+    label: std::cell::Cell<&'static str>,
 }
 
 /// A player with a render context from this surface.
@@ -141,6 +144,7 @@ impl VideoSurface {
             tap: RefCell::new(None),
             after_frame: RefCell::new(None),
             old_taps: RefCell::default(),
+            label: std::cell::Cell::new("room"),
         };
         if mode == DrawMode::OpenGl {
             let slot: Rc<RefCell<Option<Rc<VideoSurface>>>> = Rc::default();
@@ -241,6 +245,9 @@ impl VideoSurface {
     /// `f` hears each frame the window has drawn (OpenGL drawing only; software drawing has no such moment). It
     /// runs inside the drawing, so it must not change what the window shows: start a timer and do it there.
     pub fn set_after_frame(&self, f: impl Fn() + 'static) { *self.after_frame.borrow_mut() = Some(Rc::new(f)) }
+
+    /// The name its frames are counted under (`label`).
+    pub fn set_label(&self, label: &'static str) { self.label.set(label) }
 
     /// The colour fix and corner pin for every frame from now on (N20). OpenGL only; in software drawing it does
     /// nothing. Redraws when it changed.
@@ -353,7 +360,7 @@ impl VideoSurface {
             drop(fix);
             if let Some(f) = self.probe.borrow_mut().as_mut() { f(gl, size) }
         }
-        crate::ui::pacing::on_render("room", self.vsync, &state, api);
+        crate::ui::pacing::on_render(self.label.get(), self.vsync, &state, api);
         match state {
             RenderingState::RenderingSetup => {
                 if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
