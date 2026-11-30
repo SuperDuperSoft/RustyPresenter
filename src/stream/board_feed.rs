@@ -70,6 +70,16 @@ fn keep_step(buf: &mut Vec<u8>, frame: usize, step: i64) -> i64 {
     }
 }
 
+/// `buf` (the newest pieces) with `part` (what was left of a frame last time) put in front, cut to whole frames of
+/// `frame` bytes; what is left over goes back to `part`. The whole frames.
+fn whole_frames(buf: &mut Vec<u8>, part: &mut Vec<u8>, frame: usize) -> usize {
+    if !part.is_empty() { buf.splice(0..0, part.drain(..)); }
+    let heard = buf.len() / frame.max(1);
+    part.extend_from_slice(&buf[heard * frame..]);
+    buf.truncate(heard * frame);
+    heard
+}
+
 /// The loudest sample of 16-bit sound `bytes`.
 pub fn peak(bytes: &[u8]) -> i32 {
     bytes.chunks_exact(2).map(|b| (i16::from_le_bytes([b[0], b[1]]) as i32).abs()).max().unwrap_or(0)
@@ -176,16 +186,18 @@ fn run(reader: Reader, port: u16, stop: &AtomicBool, silent: &AtomicBool, mute: 
     let mut last_heard = t0;
     let mut written: u64 = 0;
     let mut buf: Vec<u8> = Vec::new();
+    // The end of a piece that was not a whole frame, kept for the next: dropped, every sample after it would be
+    // read from the wrong byte (loud noise in the stream until the input started again).
+    let mut part: Vec<u8> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
-        if input.as_ref().is_some_and(Input::finished) { input = None; next_try = Instant::now() + RETRY }
+        if input.as_ref().is_some_and(Input::finished) { input = None; part.clear(); next_try = Instant::now() + RETRY }
         if input.is_none() && Instant::now() >= next_try {
             input = open(&reader);
             if input.is_none() { next_try = Instant::now() + RETRY }
         }
         buf.clear();
         if let Some(i) = &input { while let Ok(b) = i.rx.try_recv() { buf.extend_from_slice(&b) } }
-        let heard = buf.len() / frame;
-        buf.truncate(heard * frame);
+        let heard = whole_frames(&mut buf, &mut part, frame);
         if heard > 0 { last_heard = Instant::now() }
         let p = peak(&buf);
         written += heard as u64;
@@ -272,6 +284,19 @@ mod tests {
         // A good card (20 parts in a million, 72 ms an hour) is left alone.
         let (good, _) = an_hour(-20.0);
         assert!((good - 72.0).abs() < 2.0, "{good:.1}");
+    }
+
+    #[test]
+    fn a_piece_that_ends_mid_frame_is_finished_by_the_next() {
+        let (mut part, mut buf) = (Vec::new(), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(whole_frames(&mut buf, &mut part, 4), 1);
+        assert_eq!((buf.as_slice(), part.as_slice()), (&[1, 2, 3, 4][..], &[5, 6][..]));
+        let mut buf = vec![7, 8, 9, 10, 11, 12];
+        assert_eq!(whole_frames(&mut buf, &mut part, 4), 2, "the kept half frame comes first");
+        assert_eq!((buf.as_slice(), part.len()), (&[5, 6, 7, 8, 9, 10, 11, 12][..], 0));
+        let mut buf = vec![1, 2];
+        assert_eq!(whole_frames(&mut buf, &mut part, 4), 0);
+        assert!(buf.is_empty() && part == [1, 2]);
     }
 
     #[test]
