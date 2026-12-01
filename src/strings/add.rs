@@ -12,7 +12,7 @@ pub fn search_songs(n: usize) -> String { trn!("Search {n} song…", "Search {n}
 pub fn search_files(n: usize) -> String { trn!("Search {n} file…", "Search {n} files…", n) }
 /// The Slides tab's search placeholder (`operator.js:497`).
 pub fn search_slides() -> String { tr!("Search slides…") }
-pub fn install_libreoffice() -> String { tr!("To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it.") }
+pub fn install_libreoffice() -> String { tr!("To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it.") }
 pub fn copied() -> String { tr!("Copied") }
 
 pub fn libreoffice_found() -> String { tr!("LibreOffice found!") }

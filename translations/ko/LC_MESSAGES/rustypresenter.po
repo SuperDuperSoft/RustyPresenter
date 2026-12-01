@@ -767,7 +767,7 @@ msgstr "오른쪽"
 msgid "Middle"
 msgstr "가운데"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "도형"
 
@@ -7366,6 +7366,50 @@ msgstr "가사 없음"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "{block} 블록이 끝나지 않아서 그 뒤의 내용은 모두 빠졌어요"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Keynote 파일이 아닌 것 같아요."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "이 Keynote 파일을 열지 못했어요."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "옛날 Keynote로 만든 파일이에요. Keynote에서 열어 저장한 다음 다시 가져오세요."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "이 Keynote 파일에 암호가 걸려 있어요. Keynote에서 암호를 없애고 다시 가져오세요."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "이 Keynote 파일은 너무 커서 읽을 수 없어요."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Keynote를 기다리는 중…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote가 너무 오래 걸려서 중지했어요. 다시 시도하세요."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote가 이 프레젠테이션을 열지 못했어요."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Keynote를 시작하지 못했어요."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter가 Keynote를 쓸 수 있도록 허용되어 있지 않아요. 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 켠 다음 다시 가져오세요."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "이 컴퓨터에서는 Keynote를 쓸 수 없어요."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "가사의 절이 너무 많아요({max}개 초과)"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "OpenSong 찬양이 아니에요"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr ".pptx 및 .odp 파일만 편집 가능한 슬라이드로 가져올 수 있어요. 대신 사진으로 추가하세요."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "PowerPoint(.pptx), LibreOffice(.odp), Keynote 파일만 편집 가능한 슬라이드로 가져올 수 있어요. 대신 사진으로 추가하세요."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9036,8 +9080,8 @@ msgid "Search slides…"
 msgstr "슬라이드 검색…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "PowerPoint나 Keynote 파일을 가져오려면 LibreOffice(무료)를 설치하세요. PDF 파일은 없어도 돼요."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "PowerPoint나 Keynote 파일을 사진으로 가져오려면 LibreOffice(무료)를 설치하세요. 편집 가능한 슬라이드와 PDF 파일은 없어도 돼요."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9835,6 +9879,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Keynote 파일을 단일 파일로 저장한 다음 다시 가져오세요."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Keynote 파일을 사진으로 가져오려면 Mac의 Keynote나 LibreOffice(무료)가 필요해요. 대신 편집 가능한 슬라이드로 추가하거나, Keynote에서 PDF로 내보내세요."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote가 열지 못해서 LibreOffice를 썼어요 — 슬라이드를 확인하세요."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "LibreOffice를 기다리는 중…"
 
@@ -10059,6 +10111,22 @@ msgstr "“{title}” 준비됨"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "편집 가능한 슬라이드"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "“{name}”을(를) 어떻게 가져올까요? 편집 가능한 슬라이드는 슬라이드 편집기에서 바꿀 수 있어요. 사진은 Keynote와 똑같이 보여요."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "“{name}”을(를) 어떻게 가져올까요? 편집 가능한 슬라이드는 슬라이드 편집기에서 바꿀 수 있어요. 사진은 LibreOffice로 만들어서 조금 다르게 보일 수 있어요."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "“{name}”을(를) 어떻게 가져올까요? 편집 가능한 슬라이드는 슬라이드 편집기에서 바꿀 수 있어요. 사진으로 가져오려면 Keynote나 LibreOffice(무료)가 필요해요."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "“{name}”을(를) 어떻게 가져올까요? 편집 가능한 슬라이드는 슬라이드 편집기에서 바꿀 수 있어요. 사진으로 가져오려면 LibreOffice(무료)가 필요해요."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14143,6 +14211,12 @@ msgstr "yt-dlp가 동영상을 저장하지 않았어요"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "미디어 파일 아님"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr ".pptx 및 .odp 파일만 편집 가능한 슬라이드로 가져올 수 있어요. 대신 사진으로 추가하세요."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "PowerPoint나 Keynote 파일을 가져오려면 LibreOffice(무료)를 설치하세요. PDF 파일은 없어도 돼요."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "도움말 → 문제 신고…는 작성할 메모를 만들고 로그 파일 위치를 알려 줘요."

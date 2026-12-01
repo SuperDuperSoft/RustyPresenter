@@ -767,7 +767,7 @@ msgstr "右"
 msgid "Middle"
 msgstr "中央"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "図形"
 
@@ -7366,6 +7366,50 @@ msgstr "歌詞がありません"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "{block} ブロックが終わっていないため、それ以降はすべて除外されました"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Keynote ファイルではないようです。"
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "この Keynote ファイルを開けませんでした。"
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "この Keynote ファイルは古い Keynote で作られています。Keynote で開いて保存してから、もう一度取り込んでください。"
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "この Keynote ファイルにはパスワードが付いています。Keynote でパスワードを外してから、もう一度取り込んでください。"
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "この Keynote ファイルは大きすぎて読み込めません。"
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Keynote を待っています…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote の処理に時間がかかりすぎたため、停止しました。もう一度お試しください。"
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote でこのプレゼンテーションを開けませんでした。"
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Keynote を起動できませんでした。"
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter に Keynote の使用が許可されていません。「システム設定 → プライバシーとセキュリティ → オートメーション」でオンにしてから、もう一度取り込んでください。"
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "このコンピューターでは Keynote を使えません。"
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "歌詞の節が多すぎます（{max} 個超）"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "OpenSong の曲ではありません"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "編集可能なスライドとして取り込めるのは .pptx と .odp ファイルだけです。代わりに画像として追加してください。"
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "編集可能なスライドとして取り込めるのは PowerPoint（.pptx）、LibreOffice（.odp）、Keynote のファイルだけです。代わりに画像として追加してください。"
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9036,8 +9080,8 @@ msgid "Search slides…"
 msgstr "スライドを検索…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "PowerPoint や Keynote のファイルを取り込むには、LibreOffice（無料）をインストールしてください。PDF ファイルはなくても使えます。"
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "PowerPoint や Keynote のファイルを画像として取り込むには、LibreOffice（無料）をインストールしてください。編集可能なスライドと PDF ファイルはなくても使えます。"
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9835,6 +9879,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Keynote ファイルを単一ファイルとして保存し、再度取り込んでください。"
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Keynote ファイルを画像にするには、Mac の Keynote か LibreOffice（無料）が必要です。代わりに編集可能なスライドとして追加するか、Keynote から PDF として書き出してください。"
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote で開けなかったため、LibreOffice を使いました。スライドを確認してください。"
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "LibreOffice を待っています…"
 
@@ -10059,6 +10111,22 @@ msgstr "「{title}」の準備ができました"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "編集可能なスライド"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "「{name}」をどのように取り込みますか？編集可能なスライドはスライドエディターで変更できます。画像は Keynote とまったく同じ見た目になります。"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "「{name}」をどのように取り込みますか？編集可能なスライドはスライドエディターで変更できます。画像は LibreOffice で作られるため、見た目が変わることがあります。"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "「{name}」をどのように取り込みますか？編集可能なスライドはスライドエディターで変更できます。画像には Keynote か LibreOffice（無料）が必要です。"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "「{name}」をどのように取り込みますか？編集可能なスライドはスライドエディターで変更できます。画像には LibreOffice（無料）が必要です。"
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14143,6 +14211,12 @@ msgstr "yt-dlp は動画を保存しませんでした"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "メディアファイルではありません"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "編集可能なスライドとして取り込めるのは .pptx と .odp ファイルだけです。代わりに画像として追加してください。"
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "PowerPoint や Keynote のファイルを取り込むには、LibreOffice（無料）をインストールしてください。PDF ファイルはなくても使えます。"
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "「ヘルプ → 問題を報告…」で記入用のメモを作成し、ログファイルの場所を表示します。"

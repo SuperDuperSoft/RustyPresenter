@@ -86,6 +86,9 @@ impl<R: Read + Seek> Package<R> {
         Some(bytes)
     }
 
+    /// Every entry's name as stored, for readers that find their parts by folder (Keynote's `Index/*.iwa`).
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> { self.names.values().map(String::as_str) }
+
     /// Raises the budget (a designed import also reads the pictures).
     pub(super) fn with_budget(mut self, budget: u64) -> Self { self.budget = budget; self }
 

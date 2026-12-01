@@ -262,20 +262,40 @@ fn add_song(op: &Rc<Operator>, id: Uuid, toast: String, then: impl FnOnce(&Rc<Op
 fn next_file(op: &Rc<Operator>, mut rest: VecDeque<(PathBuf, ImportRow)>) {
     let Some((path, row)) = rest.pop_front() else { return op.dialog_refresh() };
     // A .pptx or .odp can come in as slides to edit (1.1), as pictures, or to run in PowerPoint (1.2, Windows with
-    // PowerPoint only; greyed elsewhere with the reason): asked each time; Cancel skips the file.
-    if crate::import::pptx_text::EXT.contains(&ext(&path).as_str()) || ext(&path) == "odp" {
+    // PowerPoint only; greyed elsewhere with the reason); a .key as slides to edit or as pictures. Asked each time;
+    // Cancel skips the file.
+    let e = ext(&path);
+    if crate::import::pptx_text::EXT.contains(&e.as_str()) || e == "odp" || e == "key" {
+        let name = file_name(&path);
         let me = Rc::downgrade(op);
-        ask_how(op, &pplive::how(&file_name(&path)), move |purpose| {
+        let done = move |purpose: Option<ImportPurpose>| {
             let Some(op) = me.upgrade() else { return };
             match purpose {
                 Some(purpose) => import_file(&op, path, row, purpose, rest),
                 None => { drop(row); next_file(&op, rest) }
             }
-        });
+        };
+        if e == "key" { ask_how_keynote(op, &name, done) } else { ask_how(op, &pplive::how(&name), done) }
         return;
     }
     let purpose = route(&path).purpose();
     import_file(op, path, row, purpose, rest);
+}
+
+/// Editable slides or Pictures for a Keynote file; PowerPoint cannot run one, so there is no third answer.
+/// Editable slides come first because the built-in reader works on every computer. The question says what makes
+/// the pictures here (Keynote on a Mac, else LibreOffice), or what they would need. `done(None)` on Cancel.
+fn ask_how_keynote(op: &Rc<Operator>, name: &str, done: impl FnOnce(Option<ImportPurpose>) + 'static) {
+    use crate::import::deck::KeynotePictures;
+    let pictures = op.app().converters().map_or(KeynotePictures::Neither, |c| c.keynote_pictures());
+    let question = match pictures {
+        KeynotePictures::Keynote => tr::keynote_how_keynote(name),
+        KeynotePictures::LibreOffice => tr::keynote_how_libreoffice(name),
+        KeynotePictures::Neither => tr::keynote_how_neither(name),
+    };
+    dialogs::choose(op, &question, &tr::editable_slides(), &tr::as_pictures(), move |answer| {
+        done(answer.map(|editable| if editable { ImportPurpose::Slides } else { ImportPurpose::PowerPoint }))
+    });
 }
 
 /// Editable slides, Pictures or Run in PowerPoint. `done(None)` on Cancel.
@@ -1156,6 +1176,44 @@ mod window_tests {
         app.job_end(job, Some("No.".into()));
         refresh(&op);
         assert!(importing(&op).is_empty());
+    }
+
+    #[test]
+    fn a_keynote_file_asks_editable_or_pictures_and_never_run_in_powerpoint() {
+        let app = test_app();
+        let op = opened(&app);
+        let jobs = [app.job_start("Importing “Talk”"), app.job_start("Importing “Songs”")];
+        for job in jobs { crate::ui::ops::testing::will_import(Ok(Imported::Job(job))) }
+        add_files(&op, vec![PathBuf::from("Talk.key"), PathBuf::from("Songs.KEY")]);
+        let row = op.ui.get_ask().row_data(0).unwrap();
+        // Nothing here draws Keynote pictures, so the question says what they need.
+        let need = if cfg!(target_os = "macos") { "Pictures need Keynote or LibreOffice (free)." } else { "Pictures need LibreOffice (free)." };
+        assert_eq!(row.text, format!("How should “Talk.key” come in? Editable slides can be changed in the slide editor. {need}"));
+        assert_eq!((row.ok_label.as_str(), row.other_label.as_str(), row.third_label.as_str()), ("Editable slides", "Pictures", ""));
+        ask::answer(&op, true, String::new());
+        assert_eq!(op.ui.get_ask().row_data(0).unwrap().text, format!("How should “Songs.KEY” come in? Editable slides can be changed in the slide editor. {need}"));
+        ask::answer_other(&op);
+        assert_eq!(crate::ui::ops::testing::PURPOSES.with(|p| p.borrow().clone()), [ImportPurpose::Slides, ImportPurpose::PowerPoint]);
+        assert_eq!(*op.files.watches.borrow(), [DeckWatch(jobs[0]), DeckWatch(jobs[1])]);
+    }
+
+    #[test]
+    fn the_keynote_question_says_what_makes_the_pictures() {
+        use crate::{import::deck::Converters, import::keynote_app::Keynote, platform::tools::Soffice};
+        let ask_for = |converters: Converters| {
+            let app = test_app();
+            app.set_converters(Arc::new(converters));
+            // The start-up search has run (it fills in what the question reads).
+            if let Some(c) = app.converters() { let _ = c.libreoffice(); }
+            let op = opened(&app);
+            add_files(&op, vec![PathBuf::from("Talk.key")]);
+            op.ui.get_ask().row_data(0).unwrap().text.to_string()
+        };
+        let dir = folder();
+        let lo = Converters::new(Box::new(|| Some(Soffice { path: "/usr/bin/soffice".into(), snap: false })), None, None, dir.clone());
+        assert_eq!(ask_for(lo), "How should “Talk.key” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different.");
+        let mac = Converters::new(Box::new(|| None), None, None, dir).with_keynote(Some(Keynote::new()));
+        assert_eq!(ask_for(mac), "How should “Talk.key” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote.");
     }
 
     #[test]

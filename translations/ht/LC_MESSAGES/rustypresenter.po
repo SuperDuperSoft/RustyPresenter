@@ -767,7 +767,7 @@ msgstr "Dwat"
 msgid "Middle"
 msgstr "Mitan"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Fòm"
 
@@ -7366,6 +7366,50 @@ msgstr "pa gen pawòl"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "yon blòk {block} pa janm fini, kidonk tout sa ki vin apre l pa antre"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Sa a pa sanble yon fichye Keynote."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Fichye Keynote sa a pa t ka louvri."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Fichye Keynote sa a soti nan yon ansyen Keynote. Louvri l nan Keynote, anrejistre l, epi enpòte ankò."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "Fichye Keynote sa a gen yon modpas. Retire l nan Keynote epi enpòte ankò."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Fichye Keynote sa a twò gwo pou li."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "N ap tann Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote te pran twòp tan, yo kanpe l. Eseye ankò."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote pa t ka louvri prezantasyon sa a."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Keynote pa t ka demare."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter pa gen dwa sèvi ak Keynote. Aktive l nan Paramèt Sistèm → Konfidansyalite ak Sekirite → Otomatizasyon, apre sa enpòte ankò."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Keynote pa disponib sou òdinatè sa a."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "pawòl yo gen twòp kouplè (plis pase {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "se pa yon chante OpenSong"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Se sèlman fichye .pptx ak .odp ki ka antre kòm diapo ou ka modifye. Ajoute l kòm foto pito."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Se sèlman fichye PowerPoint (.pptx), LibreOffice (.odp) ak Keynote ki ka antre kòm diapo ou ka modifye. Ajoute l kòm foto pito."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9049,8 +9093,8 @@ msgid "Search slides…"
 msgstr "Chèche diapo…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Pou enpòte fichye PowerPoint oswa Keynote, enstale LibreOffice (gratis). Fichye PDF mache san li."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Pou enpòte fichye PowerPoint oswa Keynote kòm foto, enstale LibreOffice (gratis). Diapo ou ka modifye ak fichye PDF mache san li."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9855,6 +9899,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Anrejistre fichye Keynote la kòm yon sèl fichye epi enpòte ankò."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Foto yon fichye Keynote bezwen Keynote sou yon Mac, oswa LibreOffice (gratis). Ajoute l kòm Diapo ou ka modifye pito, oswa ekspòte l soti nan Keynote kòm PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote pa t ka louvri l; nou itilize LibreOffice — tcheke diapo yo."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "N ap tann LibreOffice…"
 
@@ -10085,6 +10137,22 @@ msgstr "“{title}” pare"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Diapo ou ka modifye"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "Kijan “{name}” dwe antre? Ou ka chanje diapo ou ka modifye yo nan editè diapo a. Foto yo parèt egzakteman tankou nan Keynote."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "Kijan “{name}” dwe antre? Ou ka chanje diapo ou ka modifye yo nan editè diapo a. Se LibreOffice ki fè foto yo, kidonk yo ka parèt yon ti jan diferan."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "Kijan “{name}” dwe antre? Ou ka chanje diapo ou ka modifye yo nan editè diapo a. Foto yo bezwen Keynote oswa LibreOffice (gratis)."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "Kijan “{name}” dwe antre? Ou ka chanje diapo ou ka modifye yo nan editè diapo a. Foto yo bezwen LibreOffice (gratis)."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14194,6 +14262,12 @@ msgstr "yt-dlp pa anrejistre okenn videyo"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "se pa yon fichye medya"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Se sèlman fichye .pptx ak .odp ki ka antre kòm diapo ou ka modifye. Ajoute l kòm foto pito."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Pou enpòte fichye PowerPoint oswa Keynote, enstale LibreOffice (gratis). Fichye PDF mache san li."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "Èd → Rapòte yon pwoblèm… ekri yon nòt pou ranpli epi di ki kote fichye jounal yo ye."

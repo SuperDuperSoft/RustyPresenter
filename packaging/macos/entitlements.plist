@@ -13,5 +13,9 @@
 	<true/>
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- The hardened runtime refuses Apple events unless the app says it sends them: Keynote imports ask Keynote to
+	     export the slides (`import::keynote_app`). macOS still asks the user once. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
 </dict>
 </plist>

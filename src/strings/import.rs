@@ -55,6 +55,12 @@ pub fn odp_placeholders(count: usize) -> String {
         "{n} objects (tables, charts or embedded objects) could not be copied; grey boxes mark their places.", count)
 }
 pub fn keynote_package() -> String { tr!("Save the Keynote file as a single file and import again.") }
+/// Pictures of a Keynote file asked for where neither Keynote nor LibreOffice is installed.
+pub fn keynote_no_pictures() -> String {
+    tr!("Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF.")
+}
+/// Keynote failed on a Mac and LibreOffice made the pictures.
+pub fn keynote_fallback_note() -> String { tr!("Keynote couldn't open it; used LibreOffice — check the slides.") }
 pub fn waiting_for_libreoffice() -> String { tr!("Waiting for LibreOffice…") }
 pub fn waiting_for_powerpoint() -> String { tr!("Waiting for PowerPoint…") }
 /// `App::job_note` keeps this one beside any other note.

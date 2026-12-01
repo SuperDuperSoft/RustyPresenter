@@ -34,6 +34,10 @@ If RustyPresenter fails to start twice in a row, it starts the next time in safe
 
 **A PowerPoint will not import.** Install LibreOffice (free), or save the file as PDF and add that.
 
+**A Keynote file will not import.** Choose **Editable slides**, which works on every computer. Pictures need Keynote on a Mac, or LibreOffice. You can also export it from Keynote as a PDF and add that.
+
+**On a Mac, Keynote pictures say RustyPresenter isn't allowed to use Keynote.** Open **System Settings → Privacy & Security → Automation**, turn on **Keynote** under RustyPresenter, and import again.
+
 **A video has no sound in the room.** Check the sound output in **Settings → Media and sound…**
 
 ## Installing

@@ -767,7 +767,7 @@ msgstr "Справа"
 msgid "Middle"
 msgstr "По центру"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Фигура"
 
@@ -7366,6 +7366,50 @@ msgstr "нет слов"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "блок {block} не закрыт, поэтому всё после него пропущено"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Похоже, это не файл Keynote."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Не удалось открыть этот файл Keynote."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Этот файл создан в старой версии Keynote. Откройте его в Keynote, сохраните и импортируйте снова."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "Этот файл Keynote защищён паролем. Снимите пароль в Keynote и импортируйте снова."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Этот файл Keynote слишком большой для чтения."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Ожидание Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote работал слишком долго и был остановлен. Попробуйте снова."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote не смог открыть эту презентацию."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Не удалось запустить Keynote."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter не разрешено использовать Keynote. Включите это в «Системные настройки → Конфиденциальность и безопасность → Автоматизация», затем импортируйте снова."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Keynote недоступен на этом компьютере."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "в словах слишком много куплетов (больше {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "это не песня OpenSong"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Как редактируемые слайды можно добавить только файлы .pptx и .odp. Добавьте файл как картинки."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Как редактируемые слайды можно добавить только файлы PowerPoint (.pptx), LibreOffice (.odp) и Keynote. Добавьте файл как картинки."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9062,8 +9106,8 @@ msgid "Search slides…"
 msgstr "Поиск слайдов…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Чтобы импортировать файлы PowerPoint или Keynote, установите LibreOffice (бесплатно). Файлы PDF работают и без него."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Чтобы импортировать файлы PowerPoint или Keynote как картинки, установите LibreOffice (бесплатно). Редактируемые слайды и файлы PDF работают и без него."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9875,6 +9919,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Сохраните файл Keynote как единый файл и импортируйте снова."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Для картинок из файла Keynote нужен Keynote на Mac или LibreOffice (бесплатно). Добавьте файл как редактируемые слайды или экспортируйте его из Keynote в PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote не смог открыть файл; использован LibreOffice — проверьте слайды."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "Ожидание LibreOffice…"
 
@@ -10111,6 +10163,22 @@ msgstr "«{title}» готово"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Редактируемые слайды"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "Как добавить «{name}»? Редактируемые слайды можно менять в редакторе слайдов. Картинки выглядят точно как в Keynote."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "Как добавить «{name}»? Редактируемые слайды можно менять в редакторе слайдов. Картинки создаёт LibreOffice, и они могут выглядеть иначе."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "Как добавить «{name}»? Редактируемые слайды можно менять в редакторе слайдов. Для картинок нужен Keynote или LibreOffice (бесплатно)."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "Как добавить «{name}»? Редактируемые слайды можно менять в редакторе слайдов. Для картинок нужен LibreOffice (бесплатно)."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14245,6 +14313,12 @@ msgstr "yt-dlp не сохранил видео"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "не медиафайл"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Как редактируемые слайды можно добавить только файлы .pptx и .odp. Добавьте файл как картинки."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Чтобы импортировать файлы PowerPoint или Keynote, установите LibreOffice (бесплатно). Файлы PDF работают и без него."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "«Справка → Сообщить о проблеме…» создаёт заметку для заполнения и показывает, где лежат файлы журналов."

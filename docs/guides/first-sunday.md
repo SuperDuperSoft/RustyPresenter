@@ -21,7 +21,7 @@ If the list shows only one screen, check the cable, press `Win + P` again, and c
    - **Song…** to pick a song from your library or type a new one.
    - **Bible passage…** for a reading.
    - **Video & media…** for a video, a picture or music.
-   - **Slides…** for a PowerPoint, Keynote or PDF file.
+   - **Slides…** for a PowerPoint, Keynote or PDF file. Keynote files work on every computer as editable slides, and on a Mac with Keynote also as exact pictures.
    - **Announcement…** for a simple text slide.
 3. Drag the items in the service list to put them in order.
 

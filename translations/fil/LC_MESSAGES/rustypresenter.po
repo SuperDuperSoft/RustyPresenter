@@ -767,7 +767,7 @@ msgstr "Kanan"
 msgid "Middle"
 msgstr "Gitna"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Hugis"
 
@@ -7366,6 +7366,50 @@ msgstr "walang mga salita"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "hindi nagtatapos ang isang {block} block, kaya hindi isinama ang lahat ng kasunod nito"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Mukhang hindi ito Keynote file."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Hindi mabuksan ang Keynote file na ito."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Galing sa lumang Keynote ang file na ito. Buksan ito sa Keynote, i-save, at i-import muli."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "May password ang Keynote file na ito. Tanggalin ito sa Keynote at i-import muli."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Masyadong malaki ang Keynote file na ito para mabasa."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Naghihintay sa Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Masyadong natagalan ang Keynote kaya pinahinto ito. Subukan muli."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Hindi mabuksan ng Keynote ang presentation na ito."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Hindi mapatakbo ang Keynote."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "Hindi pinapayagang gamitin ng RustyPresenter ang Keynote. I-on ito sa System Settings → Privacy & Security → Automation, saka i-import muli."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Walang Keynote sa computer na ito."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "masyadong maraming verse ang mga salita (higit sa {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "hindi ito OpenSong na kanta"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Ang .pptx at .odp file lang ang puwedeng ipasok bilang mga editable na slide. Idagdag na lang ito bilang mga larawan."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Ang PowerPoint (.pptx), LibreOffice (.odp) at Keynote file lang ang puwedeng ipasok bilang mga editable na slide. Idagdag na lang ito bilang mga larawan."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9049,8 +9093,8 @@ msgid "Search slides…"
 msgstr "Hanapin sa slides…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Para mag-import ng PowerPoint o Keynote file, i-install ang LibreOffice (libre). Gumagana ang mga PDF file kahit wala ito."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Para mag-import ng PowerPoint o Keynote file bilang mga larawan, i-install ang LibreOffice (libre). Gumagana ang mga editable na slide at PDF file kahit wala ito."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9855,6 +9899,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "I-save ang Keynote file bilang iisang file at i-import muli."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Kailangan ng Keynote sa Mac o ng LibreOffice (libre) para gawing mga larawan ang Keynote file. Idagdag na lang ito bilang Mga editable na slide, o i-export ito mula sa Keynote bilang PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Hindi ito mabuksan ng Keynote; LibreOffice ang ginamit — tingnan ang mga slide."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "Naghihintay sa LibreOffice…"
 
@@ -10085,6 +10137,22 @@ msgstr "Handa na ang “{title}”"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Mga editable na slide"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "Paano ipapasok ang “{name}”? Mababago ang mga editable na slide sa slide editor. Ang mga larawan ay kamukhang-kamukha ng sa Keynote."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "Paano ipapasok ang “{name}”? Mababago ang mga editable na slide sa slide editor. Ang mga larawan ay gawa ng LibreOffice at puwedeng magmukhang iba."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "Paano ipapasok ang “{name}”? Mababago ang mga editable na slide sa slide editor. Kailangan ng Keynote o LibreOffice (libre) para sa mga larawan."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "Paano ipapasok ang “{name}”? Mababago ang mga editable na slide sa slide editor. Kailangan ng LibreOffice (libre) para sa mga larawan."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14194,6 +14262,12 @@ msgstr "walang na-save na video ang yt-dlp"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "hindi media file"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Ang .pptx at .odp file lang ang puwedeng ipasok bilang mga editable na slide. Idagdag na lang ito bilang mga larawan."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Para mag-import ng PowerPoint o Keynote file, i-install ang LibreOffice (libre). Gumagana ang mga PDF file kahit wala ito."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "Ang Tulong → Mag-ulat ng problema… ay sumusulat ng note na pupunan mo at sinasabi kung nasaan ang log files."

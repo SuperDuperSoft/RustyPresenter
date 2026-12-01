@@ -767,7 +767,7 @@ msgstr "Rechts"
 msgid "Middle"
 msgstr "Mitte"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Form"
 
@@ -7366,6 +7366,50 @@ msgstr "kein Liedtext"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "ein {block}-Block endet nie, daher wurde alles danach ausgelassen"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Das scheint keine Keynote-Datei zu sein."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Diese Keynote-Datei konnte nicht geöffnet werden."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Diese Keynote-Datei stammt aus einer alten Keynote-Version. Öffnen Sie sie in Keynote, speichern Sie sie und importieren Sie erneut."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "Diese Keynote-Datei hat ein Passwort. Entfernen Sie es in Keynote und importieren Sie erneut."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Diese Keynote-Datei ist zu groß zum Lesen."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Warten auf Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote hat zu lange gebraucht und wurde gestoppt. Bitte erneut versuchen."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote konnte diese Präsentation nicht öffnen."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Keynote konnte nicht gestartet werden."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter darf Keynote nicht verwenden. Schalten Sie es unter Systemeinstellungen → Datenschutz & Sicherheit → Automation ein und importieren Sie dann erneut."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Keynote ist auf diesem Computer nicht verfügbar."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "der Liedtext hat zu viele Strophen (mehr als {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "kein OpenSong-Lied"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Nur .pptx- und .odp-Dateien können als bearbeitbare Folien übernommen werden. Fügen Sie die Datei stattdessen als Bilder hinzu."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Nur PowerPoint- (.pptx), LibreOffice- (.odp) und Keynote-Dateien können als bearbeitbare Folien übernommen werden. Fügen Sie die Datei stattdessen als Bilder hinzu."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9049,8 +9093,8 @@ msgid "Search slides…"
 msgstr "Folien durchsuchen…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Um PowerPoint- oder Keynote-Dateien zu importieren, installieren Sie LibreOffice (kostenlos). PDF-Dateien funktionieren auch ohne."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Um PowerPoint- oder Keynote-Dateien als Bilder zu importieren, installieren Sie LibreOffice (kostenlos). Bearbeitbare Folien und PDF-Dateien funktionieren auch ohne."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9855,6 +9899,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Speichern Sie die Keynote-Datei als Einzeldatei und importieren Sie erneut."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Für Bilder aus einer Keynote-Datei wird Keynote auf einem Mac oder LibreOffice (kostenlos) benötigt. Fügen Sie die Datei stattdessen als bearbeitbare Folien hinzu oder exportieren Sie sie aus Keynote als PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote konnte sie nicht öffnen; LibreOffice wurde verwendet – prüfen Sie die Folien."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "Warten auf LibreOffice…"
 
@@ -10085,6 +10137,22 @@ msgstr "„{title}“ ist bereit"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Bearbeitbare Folien"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "Wie soll „{name}“ übernommen werden? Bearbeitbare Folien lassen sich im Folieneditor ändern. Bilder sehen genau wie in Keynote aus."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "Wie soll „{name}“ übernommen werden? Bearbeitbare Folien lassen sich im Folieneditor ändern. Bilder werden von LibreOffice erstellt und können anders aussehen."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "Wie soll „{name}“ übernommen werden? Bearbeitbare Folien lassen sich im Folieneditor ändern. Für Bilder wird Keynote oder LibreOffice (kostenlos) benötigt."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "Wie soll „{name}“ übernommen werden? Bearbeitbare Folien lassen sich im Folieneditor ändern. Für Bilder wird LibreOffice (kostenlos) benötigt."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14194,6 +14262,12 @@ msgstr "yt-dlp hat kein Video gespeichert"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "keine Mediendatei"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Nur .pptx- und .odp-Dateien können als bearbeitbare Folien übernommen werden. Fügen Sie die Datei stattdessen als Bilder hinzu."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Um PowerPoint- oder Keynote-Dateien zu importieren, installieren Sie LibreOffice (kostenlos). PDF-Dateien funktionieren auch ohne."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "Hilfe → Problem melden… erstellt einen Bericht zum Ausfüllen und zeigt, wo die Protokolldateien liegen."

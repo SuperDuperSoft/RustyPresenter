@@ -764,7 +764,7 @@ msgstr ""
 msgid "Middle"
 msgstr ""
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr ""
 
@@ -7357,6 +7357,50 @@ msgstr ""
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr ""
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr ""
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr ""
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr ""
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr ""
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr ""
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr ""
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr ""
@@ -7398,7 +7442,7 @@ msgid "it isn't an OpenSong song"
 msgstr ""
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
 msgstr ""
 
 #: src/import/pptx_design.rs
@@ -9037,7 +9081,7 @@ msgid "Search slides…"
 msgstr ""
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
 msgstr ""
 
 #: src/strings/add.rs src/strings/settings.rs
@@ -9843,6 +9887,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr ""
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr ""
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr ""
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr ""
 
@@ -10072,6 +10124,22 @@ msgstr ""
 
 #: src/strings/operator.rs
 msgid "Editable slides"
+msgstr ""
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr ""
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr ""
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr ""
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
 msgstr ""
 
 #: src/strings/operator.rs

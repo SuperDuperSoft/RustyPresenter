@@ -88,6 +88,15 @@ impl Fonts {
         found().faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
     }
 
+    /// Whether a face of `name` in the wanted weight and slant is installed (or bundled) as that family's own design.
+    /// Stricter than `installed`, for imports that have a stand-in ready: a face only counts when its main family
+    /// name (the English one the font gives Windows, else its first) is `name`, so a Mac name that another design
+    /// also lists (a "Helvetica Rounded" face naming itself "Helvetica" for Macs) is not taken for the family, and
+    /// when it is bold (semibold or heavier) and italic (or oblique) exactly as asked.
+    pub fn installed_face(name: &str, bold: bool, italic: bool) -> bool {
+        found().faces().any(|f| face_is(f, name, bold, italic))
+    }
+
     /// Only the bundled Noto Sans, with a fixed locale: the same pixels on every machine, whatever
     /// is installed (a system "Noto Sans" of another version cannot change the result). For
     /// reference-image tests; text outside Noto Sans' coverage draws as missing-glyph boxes.
@@ -131,6 +140,14 @@ impl Fonts {
 }
 
 impl Default for Fonts { fn default() -> Self { Self::new() } }
+
+/// Whether `f` is a face of family `name` in its own design, bold and italic as asked (`Fonts::installed_face`).
+fn face_is(f: &cosmic_text::fontdb::FaceInfo, name: &str, bold: bool, italic: bool) -> bool {
+    // fontdb puts the US English name first when the font has one.
+    f.families.first().is_some_and(|(n, _)| n.eq_ignore_ascii_case(name))
+        && (f.weight.0 >= 600) == bold
+        && (f.style != cosmic_text::fontdb::Style::Normal) == italic
+}
 
 /// Characters that draw nothing and that a face may map to no glyph: white space, controls, zero-width joiners and
 /// spaces, direction marks and embeddings, word joiners, the byte-order mark, soft hyphens and variation selectors.
@@ -384,6 +401,36 @@ mod found_tests {
         assert_eq!(a.sys.db().len(), found().len(), "a copy of the list found once");
         assert!(Fonts::installed(BUNDLED_FAMILY) && Fonts::installed(&BUNDLED_FAMILY.to_uppercase()) && a.has_family(BUNDLED_FAMILY));
         assert!(!Fonts::installed("No Such Font 12345"));
+    }
+
+    /// A face counts for a family only under its main name and in the weight and slant asked for.
+    #[test]
+    fn a_face_counts_for_its_own_family_weight_and_slant_only() {
+        use cosmic_text::fontdb::{FaceInfo, ID, Language, Source, Stretch, Style, Weight};
+        let face = |families: &[(&str, Language)], weight: u16, style: Style| FaceInfo {
+            id: ID::dummy(),
+            source: Source::Binary(std::sync::Arc::new(Vec::<u8>::new())),
+            index: 0,
+            families: families.iter().map(|(n, l)| (n.to_string(), *l)).collect(),
+            post_script_name: String::new(),
+            style,
+            weight: Weight(weight),
+            stretch: Stretch::Normal,
+            monospaced: false,
+        };
+        // A rounded design whose Mac name is the plain family's: only its own name counts, and only bold.
+        let rounded = face(&[("Helvetica Rounded", Language::English_UnitedStates), ("Helvetica", Language::Unknown)], 700, Style::Normal);
+        assert!(face_is(&rounded, "helvetica rounded", true, false));
+        assert!(!face_is(&rounded, "Helvetica", true, false) && !face_is(&rounded, "Helvetica Rounded", false, false));
+        // A regular-only family has no bold or italic face.
+        let papyrus = face(&[("Papyrus", Language::English_UnitedStates)], 400, Style::Normal);
+        assert!(face_is(&papyrus, "Papyrus", false, false));
+        assert!(!face_is(&papyrus, "Papyrus", true, false) && !face_is(&papyrus, "Papyrus", false, true));
+        // Semibold counts as bold; oblique as italic.
+        assert!(face_is(&face(&[("Segoe UI", Language::English_UnitedStates)], 600, Style::Oblique), "Segoe UI", true, true));
+        // The bundled faces are found by the app's list.
+        assert!(Fonts::installed_face(BUNDLED_FAMILY, false, false) && Fonts::installed_face(BUNDLED_FAMILY, true, false));
+        assert!(!Fonts::installed_face("No Such Font 12345", false, false));
     }
 }
 

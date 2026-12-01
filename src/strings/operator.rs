@@ -94,6 +94,22 @@ pub fn keep_both() -> String { tr!("Keep both") }
 pub fn deck_ready(title: &str) -> String { tr!("“{title}” is ready", title = title) }
 pub fn editable_slides() -> String { tr!("Editable slides") }
 pub fn as_pictures() -> String { tr!("Pictures") }
+/// The import question for a Keynote file on a Mac with Keynote, which draws the pictures itself.
+pub fn keynote_how_keynote(name: &str) -> String {
+    tr!("How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote.", name = name)
+}
+/// The import question for a Keynote file where LibreOffice draws the pictures.
+pub fn keynote_how_libreoffice(name: &str) -> String {
+    tr!("How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different.", name = name)
+}
+/// The import question for a Keynote file where nothing can draw pictures (a Mac can use Keynote too).
+pub fn keynote_how_neither(name: &str) -> String {
+    if cfg!(target_os = "macos") {
+        tr!("How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free).", name = name)
+    } else {
+        tr!("How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free).", name = name)
+    }
+}
 pub fn file_failed(name: &str, err: &str) -> String { format!("{name}: {err}") }
 pub fn name_these_slides() -> String { tr!("Name these slides") }
 

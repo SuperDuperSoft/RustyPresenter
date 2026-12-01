@@ -11,7 +11,17 @@ Almost any video or audio file plays as it is. There is nothing to convert.
 
 ## PowerPoint, Keynote and PDF
 
-- To import PowerPoint or Keynote files on a computer without PowerPoint, install **LibreOffice** (free, from libreoffice.org).
+When you add a PowerPoint or Keynote file, RustyPresenter asks how it should come in:
+
+- **Editable slides** can be changed in the slide editor. They work on every computer, with nothing else to install. Anything that can't be copied, such as a table or chart, shows as a grey box.
+- **Pictures** look like the original:
+  - A PowerPoint file uses PowerPoint on Windows.
+  - A Keynote file uses Keynote on a Mac, and the pictures look exactly like Keynote. The first time, macOS asks whether RustyPresenter may control Keynote. Choose **OK**.
+  - Otherwise pictures need **LibreOffice** (free, from libreoffice.org), and they may look a little different.
+
+Good to know:
+
+- A Keynote file saved as a folder must be saved again in Keynote as a single file.
 - **Google Slides:** in Google Slides choose **File → Download → Microsoft PowerPoint (.pptx)** or PDF, then add that file.
 - To change the words inside RustyPresenter, use **File → Import → PowerPoint words as editable slides…** (only for .pptx files).
 

@@ -1286,7 +1286,7 @@ fn name_of(n: Node) -> String {
     c.and_then(|c| attr(&c, "descr").filter(|d| !d.trim().is_empty()).or(attr(&c, "name"))).unwrap_or("").to_string()
 }
 
-fn only_pptx() -> String { crate::tr!("Only .pptx and .odp files can come in as editable slides. Add it as pictures instead.") }
+fn only_pptx() -> String { crate::tr!("Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead.") }
 
 /// The job's note when a file has more shown slides than an editable slide set holds.
 pub fn left_out_note(total: usize) -> String {
@@ -1298,9 +1298,9 @@ pub fn lost_note(n: usize) -> String {
     crate::trn!("{n} object couldn't be converted; use Pictures for an exact look.", "{n} objects couldn't be converted; use Pictures for an exact look.", n)
 }
 
-/// Starts importing `file` (the staged copy, which this import owns: a .pptx, or an .odp through `odp_design`) as
-/// one item of designed slides at the end of the open service, and returns the job. The job's result is the new
-/// item's id.
+/// Starts importing `file` (the staged copy, which this import owns: a .pptx, an .odp through `odp_design`, or a
+/// .key through `keynote::design`) as one item of designed slides at the end of the open service, and returns the
+/// job. The job's result is the new item's id. A folder (a Keynote package) is the operator's and is never removed.
 pub fn start(app: Arc<App>, file: PathBuf, display: String) -> Uuid {
     let (job, cancel) = app.job_start_cancellable(&super::strings::importing(&display));
     tokio::spawn(async move {
@@ -1318,6 +1318,7 @@ pub fn start(app: Arc<App>, file: PathBuf, display: String) -> Uuid {
 async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &CancellationToken) -> Result<(), String> {
     let (a, f, c) = (app.clone(), file.to_path_buf(), cancel.clone());
     let made = tokio::task::spawn_blocking(move || -> Result<(Vec<Design>, Option<String>), String> {
+        if f.is_dir() { return Err(super::strings::keynote_package()) }
         match sniff::sniff(&f) {
             Ok(Kind::Ooxml { .. }) => {}
             Ok(Kind::Odp) => {
@@ -1326,18 +1327,15 @@ async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &Can
                 return Ok((odp.designs, notes_of(odp.left_out, lost)));
             }
             Ok(Kind::Encrypted) => return Err(sniff::encrypted()),
+            Ok(Kind::Keynote) => return keynote(&a, job, &f, &c, false),
+            // A Keynote file with a password, or from Keynote 6, does not look like one to the sniff; the reader
+            // says which it is.
+            Ok(Kind::NotPresentation) => return keynote(&a, job, &f, &c, true),
             _ => return Err(only_pptx()),
         }
         a.job_progress(job, 5);
         let work = WorkDir::new(&a.store.tmp()).map_err(|_| slide_not_saved())?;
-        let mut n = 0;
-        let mut put = |bytes: &[u8], ext: &str| -> Option<AssetId> {
-            if c.is_cancelled() { return None }
-            n += 1;
-            let p = work.path().join(format!("media-{n}.{ext}"));
-            std::fs::write(&p, bytes).ok()?;
-            a.store.import_file(&p, ext).ok()
-        };
+        let mut put = store_in(&a, &work, &c);
         let made = read(&f, &mut put).ok_or_else(sniff::not_presentation)?;
         if c.is_cancelled() { return Err(CANCELLED.into()) }
         Ok((made.slides, notes_of(made.left_out, (made.lost > 0).then(|| lost_note(made.lost)))))
@@ -1352,6 +1350,36 @@ async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &Can
     app.job_result(job, id);
     if let Some(note) = note { app.job_note(job, note) }
     Ok(())
+}
+
+/// A Keynote file through the built-in reader, which needs no other program. `unsure`: the sniff did not take it
+/// for Keynote, so "not a Keynote file" means it is not a presentation this can read at all.
+fn keynote(a: &Arc<App>, job: Uuid, f: &Path, c: &CancellationToken, unsure: bool) -> Result<(Vec<Design>, Option<String>), String> {
+    use super::keynote::ReadError;
+    a.job_progress(job, 5);
+    let work = WorkDir::new(&a.store.tmp()).map_err(|_| slide_not_saved())?;
+    let mut put = store_in(a, &work, c);
+    // Cancel stops it between pictures, not only once every slide is done (a big deck's pictures take a while).
+    let made = match super::keynote::design::read_cancellable(f, &mut put, &|| c.is_cancelled()) {
+        Ok(made) => made,
+        Err(ReadError::NotKeynote | ReadError::Unreadable) if unsure => return Err(only_pptx()),
+        Err(e) => return Err(e.message()),
+    };
+    if c.is_cancelled() { return Err(CANCELLED.into()) }
+    Ok((made.slides, notes_of(made.left_out, (made.lost > 0).then(|| lost_note(made.lost)))))
+}
+
+/// The `Put` every editable import uses: each picture is written into `work`, then into the store, which names it
+/// by its content, so a picture used twice is kept once. Nothing is stored once the import is cancelled.
+fn store_in<'a>(a: &'a Arc<App>, work: &'a WorkDir, c: &'a CancellationToken) -> impl FnMut(&[u8], &str) -> Option<AssetId> + 'a {
+    let mut n = 0;
+    move |bytes: &[u8], ext: &str| {
+        if c.is_cancelled() { return None }
+        n += 1;
+        let p = work.path().join(format!("media-{n}.{ext}"));
+        std::fs::write(&p, bytes).ok()?;
+        a.store.import_file(&p, ext).ok()
+    }
 }
 
 /// The job keeps one note, so slides left out and objects lost go into it together.

@@ -767,7 +767,7 @@ msgstr "Kulia"
 msgid "Middle"
 msgstr "Katikati"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Umbo"
 
@@ -7366,6 +7366,50 @@ msgstr "hakuna maneno"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "kizuizi cha {block} hakiishi, kwa hiyo kila kitu baada yake kiliachwa"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Hii haionekani kuwa faili ya Keynote."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Faili hii ya Keynote haikuweza kufunguliwa."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Faili hii ya Keynote ni ya Keynote ya zamani. Ifungue katika Keynote, ihifadhi, kisha leta tena."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "Faili hii ya Keynote ina nenosiri. Liondoe katika Keynote kisha leta tena."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Faili hii ya Keynote ni kubwa mno kusomwa."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Inasubiri Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote ilichukua muda mrefu mno na ikasimamishwa. Jaribu tena."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote haikuweza kufungua wasilisho hili."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Keynote haikuweza kuanzishwa."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter hairuhusiwi kutumia Keynote. Iwashe katika System Settings → Privacy & Security → Automation, kisha leta tena."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Keynote haipatikani kwenye kompyuta hii."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "maneno yana beti nyingi mno (zaidi ya {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "si wimbo wa OpenSong"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Faili za .pptx na .odp pekee ndizo zinaweza kuingia kama slaidi zinazoharirika. Badala yake iongeze kama picha."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Faili za PowerPoint (.pptx), LibreOffice (.odp) na Keynote pekee ndizo zinaweza kuingia kama slaidi zinazoharirika. Badala yake iongeze kama picha."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9049,8 +9093,8 @@ msgid "Search slides…"
 msgstr "Tafuta slaidi…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Ili kuleta faili za PowerPoint au Keynote, sakinisha LibreOffice (bure). Faili za PDF zinafanya kazi bila hiyo."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Ili kuleta faili za PowerPoint au Keynote kama picha, sakinisha LibreOffice (bure). Slaidi zinazoharirika na faili za PDF zinafanya kazi bila hiyo."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9855,6 +9899,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Hifadhi faili ya Keynote kama faili moja kisha leta tena."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Picha za faili ya Keynote zinahitaji Keynote kwenye Mac, au LibreOffice (bure). Badala yake iongeze kama Slaidi zinazoharirika, au uihamishe kutoka Keynote kama PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote haikuweza kuifungua; LibreOffice imetumika — kagua slaidi."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "Inasubiri LibreOffice…"
 
@@ -10085,6 +10137,22 @@ msgstr "“{title}” uko tayari"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Slaidi zinazoharirika"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "“{name}” iingie vipi? Slaidi zinazoharirika zinaweza kubadilishwa katika kihariri cha slaidi. Picha zinaonekana sawasawa na Keynote."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "“{name}” iingie vipi? Slaidi zinazoharirika zinaweza kubadilishwa katika kihariri cha slaidi. Picha hutengenezwa na LibreOffice na huenda zikaonekana tofauti."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "“{name}” iingie vipi? Slaidi zinazoharirika zinaweza kubadilishwa katika kihariri cha slaidi. Picha zinahitaji Keynote au LibreOffice (bure)."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "“{name}” iingie vipi? Slaidi zinazoharirika zinaweza kubadilishwa katika kihariri cha slaidi. Picha zinahitaji LibreOffice (bure)."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14194,6 +14262,12 @@ msgstr "yt-dlp haikuhifadhi video"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "si faili ya midia"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Faili za .pptx na .odp pekee ndizo zinaweza kuingia kama slaidi zinazoharirika. Badala yake iongeze kama picha."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Ili kuleta faili za PowerPoint au Keynote, sakinisha LibreOffice (bure). Faili za PDF zinafanya kazi bila hiyo."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "Msaada → Ripoti tatizo… huandika ujumbe wa kujaza na husema faili za kumbukumbu ziko wapi."

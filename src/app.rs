@@ -1545,7 +1545,7 @@ impl App {
 
 /// What a file is being imported for. Picks what `App::import_staged` does with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImportPurpose { Media, Asset, PowerPoint, Lyrics, /** A .pptx as editable designed slides (1.1). */ Slides, /** Pictures, and the file kept to run in PowerPoint (1.2). */ Show }
+pub enum ImportPurpose { Media, Asset, PowerPoint, Lyrics, /** A .pptx, .odp or .key as editable designed slides (1.1). */ Slides, /** Pictures, and the file kept to run in PowerPoint (1.2). */ Show }
 
 /// What to do when an imported song has the same CCLI # as one in the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -1584,6 +1584,9 @@ impl App {
         // A Keynote package is a folder. There is nothing to copy, and `start` says what to do about it.
         if purpose == ImportPurpose::PowerPoint && path.is_dir() {
             return Ok(Imported::Job(import::deck::start(self.clone(), path.to_path_buf(), name)));
+        }
+        if purpose == ImportPurpose::Slides && path.is_dir() {
+            return Ok(Imported::Job(import::pptx_design::start(self.clone(), path.to_path_buf(), name)));
         }
         let tmp = self.store.tmp().join(format!("{}.part", Uuid::new_v4()));
         let (src, dst, shown) = (path.to_path_buf(), tmp.clone(), name.clone());

@@ -767,7 +767,7 @@ msgstr "Phải"
 msgid "Middle"
 msgstr "Giữa"
 
-#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/strings/stage.rs
+#: ui/dialogs/design-editor.slint ui/dialogs/screens.slint ui/dialogs/stage-layouts.slint src/import/keynote/design.rs src/strings/stage.rs
 msgid "Shape"
 msgstr "Hình"
 
@@ -7366,6 +7366,50 @@ msgstr "không có lời"
 msgid "a {block} block never ends, so everything after it was left out"
 msgstr "khối {block} không có điểm kết thúc, nên mọi thứ sau nó đã bị bỏ qua"
 
+#: src/import/keynote/mod.rs
+msgid "This doesn't look like a Keynote file."
+msgstr "Tệp này có vẻ không phải tệp Keynote."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file could not be opened."
+msgstr "Không mở được tệp Keynote này."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is from an old Keynote. Open it in Keynote, save it, and import again."
+msgstr "Tệp Keynote này được tạo bằng Keynote cũ. Hãy mở nó trong Keynote, lưu lại, rồi nhập lại."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file has a password. Remove it in Keynote and import again."
+msgstr "Tệp Keynote này có mật khẩu. Hãy gỡ mật khẩu trong Keynote rồi nhập lại."
+
+#: src/import/keynote/mod.rs
+msgid "This Keynote file is too big to read."
+msgstr "Tệp Keynote này quá lớn để đọc."
+
+#: src/import/keynote_app.rs
+msgid "Waiting for Keynote…"
+msgstr "Đang chờ Keynote…"
+
+#: src/import/keynote_app.rs
+msgid "Keynote took too long and was stopped. Try again."
+msgstr "Keynote chạy quá lâu nên đã bị dừng. Hãy thử lại."
+
+#: src/import/keynote_app.rs
+msgid "Keynote couldn't open this presentation."
+msgstr "Keynote không mở được bài trình chiếu này."
+
+#: src/import/keynote_app.rs
+msgid "Keynote could not be started."
+msgstr "Không khởi động được Keynote."
+
+#: src/import/keynote_app.rs
+msgid "RustyPresenter isn't allowed to use Keynote. Turn it on in System Settings → Privacy & Security → Automation, then import again."
+msgstr "RustyPresenter chưa được phép dùng Keynote. Hãy bật trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Tự động hóa, rồi nhập lại."
+
+#: src/import/keynote_app.rs
+msgid "Keynote isn't available on this computer."
+msgstr "Máy tính này không có Keynote."
+
 #: src/import/openlp.rs
 msgid "the words have too many verses (more than {max})"
 msgstr "lời bài hát có quá nhiều đoạn (hơn {max})"
@@ -7407,8 +7451,8 @@ msgid "it isn't an OpenSong song"
 msgstr "không phải bài hát OpenSong"
 
 #: src/import/pptx_design.rs
-msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
-msgstr "Chỉ tệp .pptx và .odp mới nhập được dưới dạng trang chiếu chỉnh sửa được. Hãy thêm dưới dạng hình ảnh."
+msgid "Only PowerPoint (.pptx), LibreOffice (.odp) and Keynote files can come in as editable slides. Add it as pictures instead."
+msgstr "Chỉ tệp PowerPoint (.pptx), LibreOffice (.odp) và Keynote mới nhập được dưới dạng trang chiếu chỉnh sửa được. Hãy thêm dưới dạng hình ảnh."
 
 #: src/import/pptx_design.rs
 msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
@@ -9036,8 +9080,8 @@ msgid "Search slides…"
 msgstr "Tìm trang chiếu…"
 
 #: src/strings/add.rs
-msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
-msgstr "Để nhập tệp PowerPoint hoặc Keynote, hãy cài LibreOffice (miễn phí). Tệp PDF dùng được mà không cần nó."
+msgid "To import PowerPoint or Keynote files as pictures, install LibreOffice (free). Editable slides and PDF files work without it."
+msgstr "Để nhập tệp PowerPoint hoặc Keynote dưới dạng hình ảnh, hãy cài LibreOffice (miễn phí). Trang chiếu chỉnh sửa được và tệp PDF dùng được mà không cần nó."
 
 #: src/strings/add.rs src/strings/settings.rs
 msgid "Copied"
@@ -9835,6 +9879,14 @@ msgid "Save the Keynote file as a single file and import again."
 msgstr "Hãy lưu tệp Keynote thành một tệp duy nhất rồi nhập lại."
 
 #: src/strings/import.rs
+msgid "Pictures of a Keynote file need Keynote on a Mac, or LibreOffice (free). Add it as Editable slides instead, or export it from Keynote as a PDF."
+msgstr "Nhập tệp Keynote dưới dạng hình ảnh cần Keynote trên máy Mac, hoặc LibreOffice (miễn phí). Hãy thêm dưới dạng Trang chiếu chỉnh sửa được, hoặc xuất tệp từ Keynote thành PDF."
+
+#: src/strings/import.rs
+msgid "Keynote couldn't open it; used LibreOffice — check the slides."
+msgstr "Keynote không mở được tệp; đã dùng LibreOffice — hãy kiểm tra lại các trang chiếu."
+
+#: src/strings/import.rs
 msgid "Waiting for LibreOffice…"
 msgstr "Đang chờ LibreOffice…"
 
@@ -10059,6 +10111,22 @@ msgstr "“{title}” đã sẵn sàng"
 #: src/strings/operator.rs
 msgid "Editable slides"
 msgstr "Trang chiếu chỉnh sửa được"
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures look exactly like Keynote."
+msgstr "Nhập “{name}” theo cách nào? Trang chiếu chỉnh sửa được có thể sửa trong trình sửa trang chiếu. Hình ảnh trông giống hệt trong Keynote."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures are made by LibreOffice and may look different."
+msgstr "Nhập “{name}” theo cách nào? Trang chiếu chỉnh sửa được có thể sửa trong trình sửa trang chiếu. Hình ảnh do LibreOffice tạo và có thể trông hơi khác."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need Keynote or LibreOffice (free)."
+msgstr "Nhập “{name}” theo cách nào? Trang chiếu chỉnh sửa được có thể sửa trong trình sửa trang chiếu. Hình ảnh cần Keynote hoặc LibreOffice (miễn phí)."
+
+#: src/strings/operator.rs
+msgid "How should “{name}” come in? Editable slides can be changed in the slide editor. Pictures need LibreOffice (free)."
+msgstr "Nhập “{name}” theo cách nào? Trang chiếu chỉnh sửa được có thể sửa trong trình sửa trang chiếu. Hình ảnh cần LibreOffice (miễn phí)."
 
 #: src/strings/operator.rs
 msgid "Name these slides"
@@ -14143,6 +14211,12 @@ msgstr "yt-dlp không lưu được video nào"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "không phải tệp đa phương tiện"
+
+#~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
+#~ msgstr "Chỉ tệp .pptx và .odp mới nhập được dưới dạng trang chiếu chỉnh sửa được. Hãy thêm dưới dạng hình ảnh."
+
+#~ msgid "To import PowerPoint or Keynote files, install LibreOffice (free). PDF files work without it."
+#~ msgstr "Để nhập tệp PowerPoint hoặc Keynote, hãy cài LibreOffice (miễn phí). Tệp PDF dùng được mà không cần nó."
 
 #~ msgid "Help → Report a problem… writes a note to fill in and says where the log files are."
 #~ msgstr "Trợ giúp → Báo lỗi… tạo một bản ghi để bạn điền và cho biết tệp nhật ký nằm ở đâu."

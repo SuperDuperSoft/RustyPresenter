@@ -129,19 +129,94 @@ fn ooxml() -> Kind {
 #[test]
 fn route_table() {
     let snap = || Err(lo_snap());
-    for ppt in [false, true] {
+    for (ppt, keynote) in [(false, false), (true, false), (false, true), (true, true)] {
         for lo in [Lo::None, Lo::Snap, Lo::Ok] {
-            assert_eq!(route(&Kind::Encrypted, ppt, lo), Err(encrypted()));
-            assert_eq!(route(&Kind::NotPresentation, ppt, lo), Err(not_presentation()));
-            assert_eq!(route(&Kind::Pdf, ppt, lo), Ok(Route::Pdf));
+            assert_eq!(route(&Kind::Encrypted, ppt, keynote, lo), Err(encrypted()));
+            assert_eq!(route(&Kind::NotPresentation, ppt, keynote, lo), Err(not_presentation()));
+            assert_eq!(route(&Kind::Pdf, ppt, keynote, lo), Ok(Route::Pdf));
             let by_lo = match lo { Lo::None => Ok(Route::Missing), Lo::Snap => snap(), Lo::Ok => Ok(Route::LibreOffice) };
-            assert_eq!(route(&Kind::Keynote, ppt, lo), by_lo, "PowerPoint can't open Keynote");
+            // PowerPoint can't open Keynote; Keynote can, and with nothing to draw it the operator hears the way out.
+            let key = match (keynote, lo) {
+                (true, lo) => Ok(Route::Keynote { fallback: lo == Lo::Ok }),
+                (false, Lo::None) => Err(strings::keynote_no_pictures()),
+                (false, _) => by_lo.clone(),
+            };
+            assert_eq!(route(&Kind::Keynote, ppt, keynote, lo), key, "Keynote {ppt} {keynote} {lo:?}");
             for kind in [ooxml(), Kind::Ppt, Kind::Odp] {
                 let want = if ppt { Ok(Route::PowerPoint { fallback: lo == Lo::Ok }) } else { by_lo.clone() };
-                assert_eq!(route(&kind, ppt, lo), want, "{kind:?} {ppt} {lo:?}");
+                assert_eq!(route(&kind, ppt, keynote, lo), want, "{kind:?} {ppt} {keynote} {lo:?}: Keynote opens only its own files");
             }
         }
     }
+}
+
+#[test]
+fn keynote_pictures_says_what_is_known_without_searching() {
+    let lo = Converters::new(Box::new(|| Some(Soffice { path: "/usr/bin/soffice".into(), snap: false })), None, None, dir());
+    assert_eq!(lo.keynote_pictures(), KeynotePictures::Neither, "not looked for yet, and the question never looks");
+    assert!(lo.libreoffice().is_some());
+    assert_eq!(lo.keynote_pictures(), KeynotePictures::LibreOffice);
+    assert_eq!(converters(None, None, None).keynote_pictures(), KeynotePictures::Neither);
+    let mac = Converters::new(no_soffice(), None, None, dir()).with_keynote(Some(Keynote::new()));
+    assert_eq!(mac.keynote_pictures(), KeynotePictures::Keynote);
+    let snap = Converters::new(Box::new(|| Some(Soffice { path: "/snap/bin/libreoffice".into(), snap: true })), None, None, dir());
+    assert!(snap.libreoffice().is_some());
+    assert_eq!(snap.keynote_pictures(), KeynotePictures::Neither, "a Snap LibreOffice can't read our files");
+}
+
+#[test]
+fn keynote_is_looked_for_only_when_wanted_and_again_while_missing() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let (there, looks) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let (t, l) = (there.clone(), looks.clone());
+    let c = Converters::new(no_soffice(), None, None, dir()).finding_keynote_with(Box::new(move || {
+        l.fetch_add(1, Ordering::SeqCst);
+        t.load(Ordering::SeqCst)
+    }));
+    assert_eq!(c.keynote_pictures(), KeynotePictures::Neither);
+    assert_eq!(looks.load(Ordering::SeqCst), 0, "the import question never looks: it is on the UI thread");
+    assert!(c.keynote().is_none());
+    there.store(true, Ordering::SeqCst);
+    assert!(c.keynote().is_some(), "installed with the app running");
+    assert_eq!(c.keynote_pictures(), KeynotePictures::Keynote);
+    let first = c.keynote().unwrap();
+    assert!(Arc::ptr_eq(&first, &c.keynote().unwrap()), "one Keynote, so one gate");
+    assert_eq!(looks.load(Ordering::SeqCst), 2, "found once, then kept");
+    assert!(Converters::new(no_soffice(), None, None, dir()).keynote().is_none(), "never looked for unless asked");
+}
+
+#[test]
+fn locked_or_old_keynote_names_are_refused() {
+    let locked = ["Index/Document.iwa", "Index/Slide.iwa", "Data/x.png", ".iwph"];
+    assert_eq!(keynote_refused(&Kind::Keynote, locked), Some(ReadError::Password));
+    assert_eq!(keynote_refused(&Kind::Keynote, ["Index/Document.iwa", "Index/Slide.iwa", "PASSWORD.IWPH"]), Some(ReadError::Password));
+    assert_eq!(keynote_refused(&Kind::Keynote, ["Index/Document.iwa", "Index/Slide.iwa", "é"]), None);
+    assert_eq!(keynote_refused(&Kind::NotPresentation, ["Index.zip", "Metadata/Properties.plist"]), Some(ReadError::TooOld));
+    assert_eq!(keynote_refused(&Kind::NotPresentation, ["notes.txt"]), None);
+    assert_eq!(keynote_refused(&Kind::Pdf, [".iwph", "Index.zip"]), None, "only Keynote files are asked about");
+}
+
+#[tokio::test]
+async fn locked_keynote_gets_the_password_message_before_any_program_opens_it() {
+    // With Keynote here, Keynote would otherwise be asked to open it and sit at a password sheet.
+    let c = Converters::new(no_soffice(), pages(1), None, dir()).with_keynote(Some(Keynote::new()));
+    let app = app_with(Arc::new(c));
+    let file = staged(&app, &zip_of(&[("Index/Document.iwa", b"x"), ("Index/Slide.iwa", b"x"), (".iwph", b"x")]));
+    let id = start(app.clone(), file, "Locked".into());
+    finished(&app, id).await;
+    assert_eq!(job(&app, id).unwrap().error, Some(ReadError::Password.message()));
+    assert_eq!(decks(&app), 0);
+    assert!(tmp_empty(&app));
+}
+
+#[tokio::test]
+async fn keynote_6_file_gets_the_too_old_message() {
+    let app = test_app();
+    let file = staged(&app, &zip_of(&[("Index.zip", b"x"), ("Metadata/Properties.plist", b"x")]));
+    let id = start(app.clone(), file, "Old".into());
+    finished(&app, id).await;
+    assert_eq!(job(&app, id).unwrap().error, Some(ReadError::TooOld.message()));
+    assert!(tmp_empty(&app));
 }
 
 #[test]

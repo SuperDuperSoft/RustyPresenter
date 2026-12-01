@@ -600,3 +600,61 @@ fn deeply_nested_shapes_do_not_crash_the_import() {
     let (c, _) = run(pptx(&[(slide_xml(&deep, ""), vec![])], &[0], (12_192_000, 6_858_000)));
     assert_eq!(c.slides.len(), 1);
 }
+
+/// Imports `file` as editable slides and waits for its job: the item it made, or the error it ended with.
+async fn import_slides(app: &std::sync::Arc<App>, file: &Path) -> Result<crate::model::ServiceItem, String> {
+    use crate::app::{ImportPurpose, Imported};
+    let Imported::Job(job) = app.import_path(file, ImportPurpose::Slides, |_| {}).await.unwrap() else { panic!("no job") };
+    let began = std::time::Instant::now();
+    loop {
+        let card = app.jobs.lock().unwrap().iter().find(|j| j.id == job).cloned();
+        if let Some(e) = card.as_ref().and_then(|j| j.error.clone()) { return Err(e) }
+        if let Some((_, made)) = app.job_ends.lock().unwrap().iter().find(|(j, _)| *j == job).cloned() {
+            let made = made.expect("made an item");
+            return Ok(app.data().service().unwrap().items.iter().find(|i| i.id == made).unwrap().clone());
+        }
+        assert!(began.elapsed() < std::time::Duration::from_secs(60), "timed out");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn keynote_files_the_reader_cannot_take_say_why() {
+    let app = crate::app::test_app();
+    let dir = std::env::temp_dir().join(format!("v11-key-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, entries: &[(&str, &[u8])]| {
+        let file = dir.join(name);
+        std::fs::write(&file, zip_of(&entries.iter().map(|(n, d)| (n.to_string(), d.to_vec())).collect::<Vec<_>>())).unwrap();
+        file
+    };
+    use super::super::keynote::ReadError;
+    let locked = write("Locked.key", &[("Index/Document.iwa", b"x"), ("Index/Slide.iwa", b"x"), (".iwph", b"hint")]);
+    assert_eq!(import_slides(&app, &locked).await.unwrap_err(), ReadError::Password.message());
+    // Keynote 6 keeps its objects in Index.zip, where the sniff does not look; the reader still says what it is.
+    let old = write("Old.key", &[("Index.zip", b"x"), ("Metadata/Properties.plist", b"x")]);
+    assert_eq!(import_slides(&app, &old).await.unwrap_err(), ReadError::TooOld.message());
+    let other = write("Other.key", &[("readme.txt", b"hello")]);
+    assert_eq!(import_slides(&app, &other).await.unwrap_err(), only_pptx());
+    // A Keynote package is a folder, which stays where it is.
+    let package = dir.join("Talk.key");
+    std::fs::create_dir_all(package.join("Index")).unwrap();
+    assert_eq!(import_slides(&app, &package).await.unwrap_err(), super::super::strings::keynote_package());
+    assert!(package.join("Index").is_dir(), "the operator's folder is left alone");
+}
+
+/// With `RP_KEYNOTE_SAMPLES` naming a folder of real `.key` files, the smallest comes in as one item of editable
+/// slides with every picture in the store. The files are private: this checks counts only, never words.
+#[tokio::test]
+async fn a_real_keynote_file_comes_in_through_the_same_job() {
+    let Some(dir) = std::env::var_os("RP_KEYNOTE_SAMPLES") else { return };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "key")).collect();
+    files.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
+    let file = files.first().expect("a .key in RP_KEYNOTE_SAMPLES");
+    let app = crate::app::test_app();
+    let item = import_slides(&app, file).await.unwrap();
+    let ItemKind::Design { title, slides } = item.kind else { panic!("not editable slides") };
+    assert_eq!(title, file.file_stem().unwrap().to_string_lossy());
+    assert!(!slides.is_empty());
+    assert!(slides.iter().flat_map(|s| s.assets()).all(|a| app.store.asset_path(&a).exists()), "every picture is in the store");
+}
