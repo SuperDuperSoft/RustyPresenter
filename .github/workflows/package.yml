@@ -211,7 +211,7 @@ jobs:
       - name: Pins
         run: grep -E '^[A-Z0-9_]+=' packaging/pins.env >> "$GITHUB_ENV"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           path: release
