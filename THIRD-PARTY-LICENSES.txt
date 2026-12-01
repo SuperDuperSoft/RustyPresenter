@@ -6063,7 +6063,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------------------------------------------
 MIT License
 Used by:
-  rustypresenter 0.5.10
+  rustypresenter 0.5.11
 
 Copyright (c) 2026 Jacob Sizemore and the RustyPresenter contributors
 
@@ -6285,7 +6285,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------------------------------------------
 MIT License
 Used by:
-  rustypresenter 0.5.10
+  rustypresenter 0.5.11
 
 Copyright 2014-2025 Benoit Blanchon
 
@@ -7766,7 +7766,7 @@ SOFTWARE.
 ------------------------------------------------------------------------------------------------------------------
 MIT License
 Used by:
-  rp-ui 0.5.10
+  rp-ui 0.5.11
   accesskit 0.24.1
   accesskit_atspi_common 0.19.1
   accesskit_consumer 0.38.0
