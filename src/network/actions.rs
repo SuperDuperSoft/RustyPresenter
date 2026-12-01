@@ -83,7 +83,8 @@ fn save(app: &Arc<App>, req: SaveReq) -> Result<(), String> {
 /// What the dialog shows: the switches, whether each password is set, and the addresses to type on other devices.
 pub fn view(app: &App) -> Value {
     let n = app.data().settings.network.clone();
-    let host = app.lan_url.as_deref().and_then(|u| u.strip_prefix("http://")).and_then(|u| u.split('/').next()).unwrap_or("");
+    let lan_url = super::lan_url(app);
+    let host = lan_url.as_deref().and_then(|u| u.strip_prefix("http://")).and_then(|u| u.split('/').next()).unwrap_or("");
     let ip = host.rsplit_once(':').map_or(host, |(ip, _)| ip);
     json!({
         "remote_password": n.remote_password.is_some(),

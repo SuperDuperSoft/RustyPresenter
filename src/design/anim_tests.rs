@@ -216,3 +216,16 @@ fn paragraph_steps_show_their_paragraphs_one_click_at_a_time() {
     let back: Design = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
     assert_eq!(back.anims[0].para, Some((1, 1)));
 }
+
+#[test]
+fn a_paragraph_step_on_no_text_box_does_not_loop_and_is_cleared_on_load() {
+    let shape = Obj::new(ObjKind::Shape { shape: crate::design::Shape::Rect }, PctRect::new(10.0, 10.0, 40.0, 20.0));
+    let para = |id| Anim { para: Some((0, 0)), ..Anim::new(id, AnimKind::Entrance, Effect::Fade, Start::OnClick) };
+    let mut d = Design { objects: vec![shape.clone()], anims: vec![para(shape.id), para(uuid::Uuid::new_v4())], ..Default::default() };
+    // Used to call itself for ever (stack overflow) because the split left these steps' paragraphs set.
+    assert_eq!(d.at_step(0).objects.len(), 0, "the shape comes in on the first Next");
+    assert_eq!(d.at_step(1).objects.len(), 1);
+    assert!(d.play(1).is_some());
+    assert!(d.sanitise());
+    assert_eq!((d.anims.len(), d.anims[0].obj, d.anims[0].para), (1, shape.id, None));
+}

@@ -10,7 +10,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use slint::{ComponentHandle, FilterModel, Model, ModelRc, VecModel};
-use std::{cell::{OnceCell, RefCell}, rc::{Rc, Weak}};
+use std::{cell::{Cell, OnceCell, RefCell}, rc::{Rc, Weak}};
 use uuid::Uuid;
 
 type Rows = FilterModel<Rc<VecModel<AddRow>>, Box<dyn Fn(&AddRow) -> bool>>;
@@ -25,6 +25,9 @@ pub(crate) struct AddCtx {
     thumbs: OnceCell<Thumbs>,
     /// The Bible tab's Bible: the Bible box's when the dialog opens, then what its picker chose (spec §7.2).
     bible: RefCell<String>,
+    /// A Bible lookup is on its way (an online Bible can take seconds): a second Enter or click waits for it, so
+    /// the passage is not added twice.
+    looking_up: Cell<bool>,
     /// The Media tab's Download from YouTube panel.
     pub(crate) yt: super::add_youtube::Panel,
 }
@@ -38,7 +41,7 @@ impl AddCtx {
         let filter: Box<dyn Fn(&AddRow) -> bool> = Box::new(move |r| { let t = t.borrow(); t.is_empty() || r.key.contains(t.as_str()) });
         let shown = Rc::new(FilterModel::new(all.clone(), filter));
         let bible = op.state.borrow().snap.as_ref().map(|s| s.translation.clone()).unwrap_or_default();
-        Rc::new(AddCtx { op: Rc::downgrade(op), all, term, shown, thumbs: OnceCell::new(), bible: RefCell::new(bible), yt: Default::default() })
+        Rc::new(AddCtx { op: Rc::downgrade(op), all, term, shown, thumbs: OnceCell::new(), bible: RefCell::new(bible), looking_up: Cell::new(false), yt: Default::default() })
     }
 
     /// Draws the rows' pictures on a worker thread, or at once in tests.
@@ -203,9 +206,18 @@ fn row_id(id: &str) -> Option<Uuid> { Uuid::parse_str(id).ok() }
 #[derive(Deserialize)]
 struct Found { label: String, verses: Value, translation: String }
 
+/// A Bible lookup on its way. Dropped once its answer is handled, or never comes (also after an error, to try
+/// another reference): Enter works again.
+struct LookingUp(Weak<AddCtx>);
+
+impl Drop for LookingUp {
+    fn drop(&mut self) { if let Some(c) = self.0.upgrade() { c.looking_up.set(false) } }
+}
+
 /// Add verses (Enter in the reference) and Add pasted verses: the passage goes at the end, quietly, then the toast
 /// "`<label>` added" and the dialog closes (`operator.js:432-445`).
-fn add_verses(op: &Rc<Operator>, ctx: &AddCtx, pasted: bool) {
+fn add_verses(op: &Rc<Operator>, ctx: &Rc<AddCtx>, pasted: bool) {
+    if ctx.looking_up.replace(true) { return }
     let st = op.ui.global::<AddState>();
     let translation = chosen_bible(op, ctx).unwrap_or_else(|| "KJV".into());
     let (action, body) = if pasted {
@@ -213,14 +225,17 @@ fn add_verses(op: &Rc<Operator>, ctx: &AddCtx, pasted: bool) {
     } else {
         ("bible/lookup", json!({ "reference": st.get_reference().as_str(), "translation": translation }))
     };
-    let me = Rc::downgrade(op);
+    let (me, busy) = (Rc::downgrade(op), LookingUp(Rc::downgrade(ctx)));
     op.ops().call::<Found>(action, body, move |r| {
         let Some(op) = me.upgrade() else { return };
         let Found { label, verses, translation } = match r { Ok(f) => f, Err(e) => return op.toast(e, true) };
         let item = json!({ "kind": "scripture", "reference": label, "translation": translation, "verses": verses, "per_slide": op.bible_per_slide() });
+        // Still busy until the passage is in the service, so a second Enter cannot add it twice.
         add_item_then(&op, item, true, move |op, _| {
+            drop(busy);
             op.toast(tr::bible_added(&label), false);
-            op.close_dialog();
+            // Only the Add dialog: another dialog opened meanwhile stays open.
+            if matches!(op.dialog(), Some(DialogKind::Add(_))) { op.close_dialog() }
         });
     });
 }

@@ -193,10 +193,17 @@ fn refilter(op: &Operator, st: &St) {
     g.set_rows(ModelRc::new(VecModel::from(visible)));
 }
 
-/// A row clicked: its English, notes and one box per form.
+/// A row clicked (`i`: its place in the list as drawn): its English, notes and one box per form.
 fn select(op: &Rc<Operator>, st: &St, i: usize) {
-    apply(op, st);
+    // Which row was clicked is settled first: saving a pending edit can take the edited row out of the list
+    // ("Untranslated"), moving every row under it up one.
     let Some(&idx) = st.borrow().shown.get(i) else { return };
+    apply(op, st);
+    select_row(op, st, idx);
+}
+
+/// Shows row `idx` (an index into all the rows) in the form, lit up in the list if it is there.
+fn select_row(op: &Rc<Operator>, st: &St, idx: usize) {
     let (row, plurals) = {
         let mut s = st.borrow_mut();
         s.selected = Some(idx);
@@ -205,7 +212,8 @@ fn select(op: &Rc<Operator>, st: &St, i: usize) {
         (row, s.draft.as_ref().map(Draft::plurals).unwrap_or_default())
     };
     let g = g(op);
-    g.set_selected(i as i32);
+    let at = { let s = st.borrow(); s.shown.iter().take(s.limit).position(|&x| x == idx) };
+    g.set_selected(at.map_or(-1, |p| p as i32));
     g.set_english(row.id.clone().into());
     g.set_english_plural(row.plural.clone().unwrap_or_default().into());
     g.set_context(row.ctx.clone().into());
@@ -289,17 +297,18 @@ fn changed_everywhere(op: &Operator) {
 }
 
 fn reset_entry(op: &Rc<Operator>, st: &St) {
-    let i = {
+    let idx = {
         let mut s = st.borrow_mut();
         s.timer.stop();
         let Some(idx) = s.selected else { return };
         let row = s.rows[idx].clone();
         if let Some(d) = s.draft.as_mut() { d.reset(&row.ctx, &row.id) }
         s.boxes = row.builtin.clone();
-        s.shown.iter().position(|&x| x == idx)
+        idx
     };
     save(op, st);
-    if let Some(i) = i { select(op, st, i) }
+    // By the row itself, not its place: saving can change which rows the list shows.
+    select_row(op, st, idx);
 }
 
 /// "This is right": a built-in guess becomes the user's own.
@@ -635,5 +644,33 @@ mod tests {
         assert_eq!(on(Show::Mine), [false, false, false, true, true]);
         assert!(matches(&mine, "QUITAR", Show::All) && matches(&mine, "delete", Show::All) && !matches(&mine, "song", Show::All));
         assert_eq!([&missing, &built, &guess, &mine, &broken].map(row_state), ["missing", "", "review", "mine", "review"]);
+    }
+
+    #[test]
+    fn clicking_the_next_row_right_after_typing_opens_that_row() {
+        // "Untranslated": the row just typed leaves the list as the click saves it; the row clicked still opens.
+        let app = test_app();
+        let op = opened(&app);
+        let _en = BackToEnglish;
+        op.ui.invoke_menu("translations".into());
+        let g = g(&op);
+        g.set_add_search("pols".into());
+        g.invoke_add_search_changed("pols".into());
+        g.invoke_add_pick(0);
+        g.invoke_add_confirm();
+        assert_eq!(g.get_page(), "edit", "{}", g.get_add_error());
+        g.set_filter(1);
+        g.invoke_filter_changed(1);
+        // A plain row (no {name} to keep, one form), with a row after it.
+        let rows = g.get_rows().row_count();
+        let i = (0..rows.saturating_sub(1)).find(|&i| {
+            g.invoke_select(i as i32);
+            !g.get_english().contains('{') && g.get_english_plural().is_empty()
+        }).expect("a plain row");
+        let next = g.get_rows().row_data(i + 1).unwrap().english;
+        let english = g.get_english();
+        g.invoke_form_edited(0, english);
+        g.invoke_select(i as i32 + 1);
+        assert_eq!(g.get_english(), next, "the row clicked, not the one under it");
     }
 }

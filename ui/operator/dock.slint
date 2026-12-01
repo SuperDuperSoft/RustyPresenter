@@ -503,9 +503,11 @@ export component DockArea inherits Rectangle {
                 mouse-cursor: bar.across ? MouseCursor.col-resize : MouseCursor.row-resize;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down {
+                        // A drag whose release never came (the press was cancelled) is ended first.
+                        root.bar-done(i);
                         parent.start = bar.across ? self.absolute-position.x + self.mouse-x : self.absolute-position.y + self.mouse-y;
                     }
-                    if e.kind == PointerEventKind.up { root.bar-done(i); }
+                    if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.bar-done(i); }
                 }
                 moved => {
                     root.bar-moved(i, (bar.across ? self.absolute-position.x + self.mouse-x : self.absolute-position.y + self.mouse-y) - parent.start);

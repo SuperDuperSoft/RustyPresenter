@@ -121,6 +121,12 @@ pub async fn fetch(client: &reqwest::Client, key: &str, translation: &str, book:
                 let r = get(client, key, translation, &format!("{URL}/bibles/{id}/chapters/{code}.{ch}")).await?;
                 fums.extend(r.meta.fums_token.clone());
                 out.extend(parse(code, &r)?);
+                // Already past what a lookup may show and more chapters to go: stop spending the key's monthly
+                // calls (`Psalm 1-150` would be 150). An error, never a cut-off passage, so nothing partial is cached.
+                // Verses before the start (`Ps 119:170-130`) are not counted: they are trimmed below.
+                if ch < e && out.iter().filter(|x| (x.0, x.1) >= (c, v.unwrap_or(0))).count() > 400 {
+                    return Err(FetchError::Other(crate::tr!("that passage is too long; choose up to about 400 verses")));
+                }
             }
             out.retain(|x| (x.0, x.1) >= (c, v.unwrap_or(0)) && (x.0, x.1) <= (e, w.unwrap_or(u16::MAX)));
             out

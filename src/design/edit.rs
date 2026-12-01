@@ -119,7 +119,11 @@ impl Editor {
         if self.slides.len() >= MAX_SLIDES { return Err(s::too_many_slides()) }
         self.edit(|e| {
             let mut new = if copy { e.slide().clone() } else { Design { transition: e.slide().transition, ..Design::default() } };
-            for o in &mut new.objects { o.id = Uuid::new_v4() }
+            // The copy's objects get new ids, so its steps must follow them: a step left naming the old
+            // ids would count a Next that does nothing (and a paragraph step would have no text box).
+            let mut ids = Vec::with_capacity(new.objects.len());
+            for o in &mut new.objects { let id = Uuid::new_v4(); ids.push((o.id, id)); o.id = id }
+            new.anims.retain_mut(|a| match ids.iter().find(|(old, _)| *old == a.obj) { Some((_, id)) => { a.obj = *id; true } None => false });
             e.slides.insert(e.at + 1, new);
             e.at += 1;
             e.sel.clear();

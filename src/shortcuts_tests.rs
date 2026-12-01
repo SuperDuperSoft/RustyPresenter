@@ -35,6 +35,18 @@ fn chords_read_back_what_they_write() {
     assert_eq!(Chord::parse("Banana"), None);
 }
 
+/// B74: a letter whose capital is not one letter, or is another letter, is kept as typed.
+#[test]
+fn letters_without_a_plain_capital_read_back() {
+    for key in ["ß", "µ", "ı", "ŉ", "a", "é", "7"] {
+        let chord = Chord::new(key, false, false, false);
+        assert_eq!(Chord::parse(&chord.to_text()), Some(chord.clone()), "{key}");
+    }
+    assert_eq!(Chord::new("ß", true, false, false).to_text(), "Ctrl+ß");
+    assert_eq!(Chord::new("ß", false, false, false).label(), "ß");
+    assert_eq!(Chord::new("a", false, false, false).to_text(), "A");
+}
+
 #[test]
 fn labels_read_like_the_help_table() {
     let map = Keymap::default();

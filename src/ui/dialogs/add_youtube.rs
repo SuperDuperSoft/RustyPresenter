@@ -101,9 +101,12 @@ fn look_up(op: &Rc<Operator>, ctx: &Rc<AddCtx>, again: bool) {
     let quality = Quality::from_index(st.get_yt_quality());
     op.ops().youtube_look_up(link, quality, move |s| *setup.lock().unwrap() = Some(s), move |r| {
         let (Some(op), Some(ctx)) = (me.upgrade(), weak_ctx.upgrade()) else { return };
-        // A newer lookup, or the dialog was closed or moved on.
-        if ctx.yt.seq.get() != seq || op.dialog() != Some(DialogKind::Add(AddTab::Media)) { return }
+        // A newer lookup owns the panel now.
+        if ctx.yt.seq.get() != seq { return }
         ctx.yt.timer.stop();
+        // The dialog was closed (or another opened): nothing to show; the link is looked up again next time.
+        if !matches!(op.dialog(), Some(DialogKind::Add(_))) { return ctx.yt.looked.borrow_mut().clear() }
+        // Another tab of this dialog is in front: the answer still goes into the panel, there when it comes back.
         let st = op.ui.global::<AddState>();
         st.set_yt_busy(false);
         match r {

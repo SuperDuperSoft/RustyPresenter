@@ -365,6 +365,8 @@ impl Table {
         if self.rows.is_empty() { self.rows.push(1.0) }
         self.cells.resize(self.cols.len() * self.rows.len(), Cell::default());
         self.style.size = if self.style.size.is_finite() { self.style.size.clamp(super::SIZE_MIN, super::SIZE_MAX) } else { 36.0 };
+        // A broken or huge line spacing would lay the words out off the slide.
+        self.style.line = if self.style.line.is_finite() { self.style.line.clamp(0.5, 5.0) } else { 1.0 };
         for c in &mut self.cells {
             sanitise(&mut c.paras);
             for b in c.borders.iter_mut().flatten() { b.width = if b.width.is_finite() { b.width.clamp(0.0, 100.0) } else { 1.0 } }
@@ -441,5 +443,14 @@ mod tests {
         let mut bad = Table { cols: vec![f32::NAN], rows: vec![], ..Table::default() };
         bad.sanitise();
         assert_eq!((bad.cols.as_slice(), bad.rows.len(), bad.cells.len()), (&[1.0][..], 1, 1));
+    }
+
+    #[test]
+    fn a_table_line_spacing_is_kept_in_range() {
+        for (given, want) in [(f32::NAN, 1.0), (f32::INFINITY, 1.0), (1e9, 5.0), (0.0, 0.5), (1.5, 1.5)] {
+            let mut t = Table { style: TextStyle { line: given, ..TextStyle::default() }, ..Table::default() };
+            t.sanitise();
+            assert_eq!(t.style.line, want);
+        }
     }
 }

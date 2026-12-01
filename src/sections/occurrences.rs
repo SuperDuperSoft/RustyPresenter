@@ -67,7 +67,10 @@ pub fn occurrence_views(slides: &[Slide], live_slide: Option<usize>) -> Vec<Occu
 /// "Chorus · slide 2 of 3" and the kind, for the slide under the live preview; None for a slide not from a song.
 pub fn live_section_line(slides: &[Slide], live_slide: usize) -> Option<(String, SectionKind)> {
     let r = slides.get(live_slide)?.section.as_ref()?;
-    Some((strings::live_section_line(&r.label, r.page + 1, r.pages), r.kind))
+    // Count the slides there are, not the pages as written: a page of nothing but band directions makes no slide.
+    let o = occurrences(slides).into_iter().find(|o| (o.first_slide..o.first_slide + o.slides).contains(&live_slide))?;
+    let n = |x: usize| u16::try_from(x).unwrap_or(u16::MAX);
+    Some((strings::live_section_line(&r.label, n(live_slide - o.first_slide + 1), n(o.slides)), r.kind))
 }
 
 #[cfg(test)]
@@ -120,5 +123,11 @@ mod tests {
         let s = kit::song(SONG, &[], 1);
         assert_eq!(live_section_line(&s, 3), Some(("Chorus · slide 2 of 3".to_string(), SectionKind::Chorus)));
         assert_eq!(live_section_line(&kit::plain(&["a"]), 0), None);
+    }
+
+    #[test]
+    fn live_section_line_skips_hidden_directions_page() {
+        let s = kit::song("Verse 1\n(Instrumental)\n\na\n\nb", &[], 1);
+        assert_eq!(live_section_line(&s, 0).map(|l| l.0), Some("Verse 1 · slide 1 of 2".to_string()));
     }
 }

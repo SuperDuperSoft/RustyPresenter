@@ -14,12 +14,20 @@ use tokio_util::sync::CancellationToken;
 
 /// The recording stops when the disk has less than this left, so the computer keeps working.
 const DISK_FLOOR: u64 = 500 * 1024 * 1024;
-/// It does not start with less than 20 minutes' room.
+/// It does not start with less than 20 minutes' room (above `DISK_FLOOR`).
 const START_SHARE: u64 = 3;
+/// The operator is told once when less than this much recording fits on the disk, before it stops.
+const ROOM_WARNING: Duration = Duration::from_secs(15 * 60);
 /// How often the disk is checked and the sound kept on disk for a crash.
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 /// How long FFmpeg may take to end its file once the pictures stop.
 const END_LIMIT: Duration = Duration::from_secs(30);
+/// FFmpeg alive but not taking one picture for this long has hung (a recordings disk that stopped answering, a
+/// graphics card's encoder after a driver reset): the recording stops rather than wait for ever. A slow computer
+/// is not this: it still takes pictures, only fewer (`pump`).
+const STALL_LIMIT: Duration = Duration::from_secs(30);
+/// After Stop, how long the picture being written may still take to go in before FFmpeg is taken as hung.
+const STOP_WAIT: Duration = Duration::from_secs(2);
 /// How long making the MP4 may take (a long service with its sound mixed in).
 const FINISH_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How often the small Live and Next pictures are made while live with cameras.
@@ -191,8 +199,14 @@ impl Plan {
         };
         let folder = prefs.folder();
         std::fs::create_dir_all(&folder).map_err(|e| Some(tr::no_folder(&folder.display().to_string(), &e.to_string())))?;
-        if let Some(free) = disk::free_space(&folder) && free < prefs.size.bytes_per_hour() / START_SHARE {
-            return Err(Some(tr::low_disk(&gb(free), &gb(prefs.size.bytes_per_hour()))));
+        // An hour at the rate really written: one set by hand in Settings, else the size's highest at its pictures a
+        // second; twice that with the recording without the words beside it. The room is counted above the floor
+        // where it stops.
+        let video = if prefs.bitrate_kbps > 0 { prefs.bitrate_kbps } else { prefs.size.kbps_at(prefs.more.fps()) };
+        let copies = if making.live && prefs.more.keep.clean { 2 } else { 1 };
+        let per_hour = (u64::from(video) + 192) * 1000 / 8 * 3600 * copies;
+        if let Some(free) = disk::free_space(&folder) && free < DISK_FLOOR + per_hour / START_SHARE {
+            return Err(Some(tr::low_disk(&gb(free), &gb(per_hour))));
         }
         let keep = &prefs.more.keep;
         let out = super::named(&folder, &super::advanced::file_stem(&keep.name, chrono::Local::now().naive_local(), &making.title), keep.format.extension());
@@ -271,6 +285,8 @@ pub struct Recording {
     format: super::advanced::Format,
     /// Pictures left out since it started because the writer fell behind (the report after a stream).
     dropped: Arc<std::sync::atomic::AtomicU64>,
+    /// The disk is nearly full: about how many minutes of recording are left (0: nothing to say). Set once.
+    room_left: Arc<std::sync::atomic::AtomicU64>,
 }
 
 type Levels = Arc<Mutex<Vec<Arc<crate::stream::level::Level>>>>;
@@ -300,13 +316,15 @@ impl Recording {
         let pk = peek.clone();
         let dropped: Arc<std::sync::atomic::AtomicU64> = Arc::default();
         let dr = dropped.clone();
+        let room_left: Arc<std::sync::atomic::AtomicU64> = Arc::default();
+        let rl = room_left.clone();
         let (part, ffmpeg, format) = (partial_of(&plan.out), plan.ffmpeg.clone(), plan.more.keep.format);
         std::thread::Builder::new().name("recorder".into()).spawn(move || {
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => { let _ = started_tx.send(Err(e.to_string())); return }
             };
-            let ended = rt.block_on(write(plan, s, c, started_tx, l, cs, si, sc, lv, lg, pk, dr));
+            let ended = rt.block_on(write(plan, s, c, started_tx, l, cs, si, sc, lv, lg, pk, dr, rl));
             let held = ended.map(|(ended, held)| { done(ended); held });
             let _ = finished_tx.send(());
             // A stream delay: what is still held goes out before this thread (and with it the relays and the
@@ -314,7 +332,7 @@ impl Recording {
             if let Some(Some(held)) = held { let _ = rt.block_on(held); }
         }).map_err(|e| tr::not_started(&e.to_string()))?;
         match started_rx.recv() {
-            Ok(Ok(())) => Ok(Recording { sink, cancel, finished, begun: Instant::now(), out, links, controls, camera_seen, silent, scenes, levels, lag, peek, part, ffmpeg, format, dropped }),
+            Ok(Ok(())) => Ok(Recording { sink, cancel, finished, begun: Instant::now(), out, links, controls, camera_seen, silent, scenes, levels, lag, peek, part, ffmpeg, format, dropped, room_left }),
             Ok(Err(e)) => Err(tr::not_started(&e)),
             Err(_) => Err(tr::not_started(&tr::ffmpeg_ended())),
         }
@@ -326,6 +344,10 @@ impl Recording {
 
     /// Pictures left out since it started because the computer could not make them in time.
     pub fn dropped(&self) -> u64 { self.dropped.load(std::sync::atomic::Ordering::Relaxed) }
+
+    /// The recordings disk is nearly full: about how many minutes of recording still fit (`tr::disk_low`). Said
+    /// once; `None` after that and before.
+    pub fn room_left(&self) -> Option<u64> { Some(self.room_left.swap(0, std::sync::atomic::Ordering::Relaxed)).filter(|m| *m > 0) }
 
     /// "Save the last minutes": the work that copies the last `minutes` of what was recorded so far into a file of
     /// its own beside the recording (`advanced::replay_name`). It blocks: run it off the UI thread. It gives the
@@ -418,7 +440,7 @@ impl Drop for Recording {
 async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, started: mpsc::Sender<Result<(), String>>, links: crate::stream::send::Links,
     camera_seen: Arc<Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>>, silent: Arc<Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>>,
     scenes: Arc<Mutex<Option<crate::stream::pictures::Slot>>>, levels: Levels, lag: Arc<std::sync::atomic::AtomicU64>, peek: Arc<Mutex<super::peek::Peek>>,
-    dropped: Arc<std::sync::atomic::AtomicU64>) -> Option<(Ended, Option<tokio::task::JoinHandle<()>>)> {
+    dropped: Arc<std::sync::atomic::AtomicU64>, room_left: Arc<std::sync::atomic::AtomicU64>) -> Option<(Ended, Option<tokio::task::JoinHandle<()>>)> {
     let part = partial_of(&plan.out);
     // Pictures a second (More settings; 30 untouched).
     let fps = plan.more.fps();
@@ -480,7 +502,14 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
     let extras: Vec<args::Extra> = more.iter().map(|(b, db, filters)| args::Extra { feed: b.feed, db: *db, filters: *filters }).collect();
     *levels.lock().unwrap_or_else(|e| e.into_inner()) = board.iter().chain(more.iter().map(|(b, _, _)| b)).map(|b| b.level.clone()).chain(pc.iter().map(|c| c.level.clone())).collect();
     // Listen: the stream's sound in headphones; it listens for its copy before FFmpeg starts.
+    // Listening on the output the PC's sound is captured from would echo without end: then Listen stays off.
+    // Checked only when the PC's sound is really being captured.
+    let echo = match (&plan.listen, &plan.pc_sound, &pc) {
+        (Some(output), Some(device), Some(_)) if live => crate::stream::listen::would_echo(output, device),
+        _ => false,
+    };
     let mut listen = match (&plan.listen, live) {
+        (Some(_), true) if echo => { eprintln!("recording: {}", crate::stream::listen::tr::would_echo()); None }
         (Some(output), true) => crate::stream::listen::Listen::start(output, &plan.ffmpeg).map_err(|e| eprintln!("recording: {}", crate::stream::listen::tr::not_started(&e))).ok(),
         _ => None,
     };
@@ -529,9 +558,7 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
         let lighter = plan.lighter.then(|| crate::stream::send::Lighter { encoder: plan.encoder, full_kbps: way.own.map_or(full_kbps, |o| o.kbps), fps });
         tokio::spawn(crate::stream::send::keep_sending(plan.ffmpeg.clone(), port, address.clone(), plan.stream.clone(), i, links.clone(), lighter, way, senders.clone()));
     }
-    for (socket, to) in delayed.into_iter().map(|(to, s)| (s, to)) {
-        tokio::spawn(crate::stream::delay::relay(socket, to, delay, relays.clone()));
-    }
+    if !delayed.is_empty() { start_relays(delayed, delay, &relays) }
     let said: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let said2 = said.clone();
     let keys = plan.stream.clone();
@@ -585,7 +612,14 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
     // The small Live and Next pictures, every `PEEK_EVERY` while there are cameras.
     let mut next_peek = Duration::ZERO;
     let mut next_check = Duration::ZERO;
+    // The disk's room at the first check, to see how fast it really fills (slides take far less than the highest
+    // rate), and whether the operator was told it is nearly full.
+    let mut first_free: Option<(Duration, u64)> = None;
+    let mut room_told = false;
+    let most_per_sec = (u64::from(full_kbps) + 192) * 125 * if clean.is_some() { 2 } else { 1 };
     let mut problem: Option<String> = None;
+    // Left with a picture half written (Stop or a hang): FFmpeg is not waited on to take the rest.
+    let mut cut_short = false;
     'pump: loop {
         // Hold: the picture taken is handed back unused, and the last one goes on.
         if let Some(new) = sink.take() {
@@ -647,17 +681,55 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
             *peek.lock().unwrap_or_else(|e| e.into_inner()) = made;
         }
         for _ in 0..due.write {
-            if stdin.write_all(out).await.is_err() {
-                let last = said.lock().unwrap_or_else(|e| e.into_inner()).back().cloned();
-                problem = Some(tr::failed(&last.unwrap_or_else(tr::ffmpeg_ended)));
+            // Stop is heard, and a hang noticed, while FFmpeg is slow to take the picture. The same write is waited
+            // for to the end, never begun again: half a picture sent twice would put every picture after it out of
+            // step.
+            // After Stop the picture being written is still given `STOP_WAIT` to go in whole (FFmpeg working takes
+            // it in a moment); only a hung FFmpeg is left with half a picture.
+            let began = Instant::now();
+            let mut stopped: Option<Instant> = None;
+            let sending = stdin.write_all(out);
+            tokio::pin!(sending);
+            let wrote = loop {
+                tokio::select! {
+                    r = &mut sending => break Some(r.is_ok()),
+                    _ = cancel.cancelled(), if stopped.is_none() => stopped = Some(Instant::now()),
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                        // Behind all this time: the operator hears the recording is not keeping up (`record::slow`).
+                        lag.fetch_max(began.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+                        if began.elapsed() >= STALL_LIMIT || stopped.is_some_and(|s| s.elapsed() >= STOP_WAIT) { break None }
+                    }
+                }
+            };
+            if wrote != Some(true) {
+                cut_short = wrote.is_none();
+                // FFmpeg ended, or hung: say why (a plain Stop is no problem).
+                if wrote.is_some() || !cancel.is_cancelled() {
+                    let last = said.lock().unwrap_or_else(|e| e.into_inner()).back().cloned();
+                    problem = Some(tr::failed(&last.unwrap_or_else(tr::ffmpeg_ended)));
+                }
                 break 'pump;
             }
+            // Stopped: the pictures still owed are not caught up.
+            if cancel.is_cancelled() { break 'pump }
         }
         if t0.elapsed() >= next_check {
             next_check += CHECK_EVERY;
-            if disk::free_space(&folder).is_some_and(|f| f < DISK_FLOOR) {
-                problem = Some(tr::disk_full());
-                break;
+            let now = t0.elapsed();
+            if let Some(free) = disk::free_space(&folder) {
+                if free < DISK_FLOOR {
+                    problem = Some(tr::disk_full());
+                    break;
+                }
+                // How fast it fills: as measured once a minute has gone by, else the highest rate.
+                let (t1, free1) = *first_free.get_or_insert((now, free));
+                let secs = now.saturating_sub(t1).as_secs();
+                let per_sec = (if secs >= 60 && free1 > free { (free1 - free) / secs } else { most_per_sec }).max(1);
+                let left = (free - DISK_FLOOR) / per_sec;
+                if !room_told && left < ROOM_WARNING.as_secs() {
+                    room_told = true;
+                    room_left.store((left / 60).max(1), std::sync::atomic::Ordering::Relaxed);
+                }
             }
             write_notes(&plan.out, &notes(&sink, t0.elapsed().as_secs_f64(), &chapters));
         }
@@ -674,7 +746,9 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
     sink.close();
     // The words file finishes beside the recording (waited for below).
     if let Some(f) = &words_file { f.stop() }
-    let _ = stdin.flush().await;
+    // A picture half written: flushing would wait for FFmpeg to take the rest (on Windows the write goes on in the
+    // background), which it may never do.
+    if !cut_short { let _ = stdin.flush().await; }
     drop(stdin);
     // The tall picture ends with the wide one; the scenes' videos and pages stop.
     tall_stop.cancel();
@@ -686,7 +760,8 @@ async fn write(plan: Plan, sink: Arc<FrameSink>, cancel: CancellationToken, star
     if let Some(w) = worker.as_mut() { w.stop() }
     for c in camera_feeds.iter_mut().flatten() { c.stop() }
     let end = t0.elapsed().as_secs_f64();
-    let ended = tree.wait(END_LIMIT, &CancellationToken::new()).await;
+    // FFmpeg that stopped taking pictures will not end its file by itself either: it is not given long.
+    let ended = tree.wait(if cut_short { Duration::from_secs(3) } else { END_LIMIT }, &CancellationToken::new()).await;
     // After FFmpeg: it sends NDI its sound to the end.
     if let Some(n) = ndi.as_mut() { n.stop() }
     if let Some(l) = listen.as_mut() { l.stop() }
@@ -882,6 +957,34 @@ impl Mixer {
     }
 }
 
+/// The stream delay's relays (`stream::delay`), on a thread of their own: this thread is busy putting pictures
+/// together and keeping notes, and a relay not reading its feed in time loses packets (the stream breaks up). They
+/// stop with `stop`.
+fn start_relays(delayed: Vec<(u16, tokio::net::UdpSocket)>, delay: Duration, stop: &CancellationToken) {
+    // Each socket is taken off this thread's runtime and given to the relays' own (made on their thread: a runtime
+    // may not be dropped on this one).
+    let sockets: Vec<(u16, std::net::UdpSocket)> = delayed.into_iter()
+        .filter_map(|(to, s)| s.into_std().map_err(|e| eprintln!("recording: a delayed stream is lost: {e}")).ok().map(|s| (to, s))).collect();
+    let stop = stop.clone();
+    let spawned = std::thread::Builder::new().name("stream-delay".into()).spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => return eprintln!("recording: the stream delay could not start: {e}"),
+        };
+        rt.block_on(async move {
+            let mut running = vec![];
+            for (to, s) in sockets {
+                match tokio::net::UdpSocket::from_std(s) {
+                    Ok(s) => running.push(tokio::spawn(crate::stream::delay::relay(s, to, delay, stop.clone()))),
+                    Err(e) => eprintln!("recording: a delayed stream is lost: {e}"),
+                }
+            }
+            for r in running { let _ = r.await; }
+        })
+    });
+    if let Err(e) = spawned { eprintln!("recording: the stream delay could not start: {e}") }
+}
+
 fn write_notes(out: &Path, notes: &Notes) {
     if let Ok(bytes) = serde_json::to_vec(notes) && let Err(e) = crate::store::write_atomic(&notes_of(out), &bytes) {
         eprintln!("recording: could not keep the sound notes: {e}");
@@ -941,8 +1044,9 @@ pub async fn finish_file(ffmpeg: &Path, part: &Path, sound: &[Segment], chapters
     if let Some(m) = &meta { let _ = std::fs::remove_file(m); }
     let _ = std::fs::remove_file(&tmp);
     if ok {
-        let _ = std::fs::remove_file(part);
-        let _ = std::fs::remove_file(notes_of(out));
+        // The notes go only with the part: a part another program still has open (a replay copy, a virus
+        // scanner) keeps its sound and chapters for when it is finished again next time.
+        if std::fs::remove_file(part).is_ok() || !part.exists() { let _ = std::fs::remove_file(notes_of(out)); }
         return Ended { file: Some(out.to_path_buf()), problem, ..Ended::default() };
     }
     // Keep what was recorded: Matroska plays in most players.
@@ -966,17 +1070,34 @@ fn belongs_to(p: &Path, current: &Path) -> bool {
     p == current || (!c.is_empty() && n.strip_prefix(&c).is_some_and(|rest| rest.starts_with(" clean")))
 }
 
+/// One `finish_leftovers` at a time: the one at start-up after a crash and the one Go Live starts would otherwise
+/// both work on the same part, write the same temporary file and lose the recording.
+static FINISHING: Mutex<()> = Mutex::new(());
+
 /// Finishes every part in `folder` except `current`'s (and words files left unfinished: `words_file::leftovers`).
-/// Blocks: run it on a thread of its own.
+/// Blocks: run it on a thread of its own. A second call waits for the first, then finds nothing left to do.
 pub fn finish_leftovers(ffmpeg: &Path, folder: &Path, current: &Path) -> Vec<Ended> {
+    // A finisher that panicked leaves the lock poisoned; the next one still runs.
+    let _one = FINISHING.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return vec![] };
     crate::stream::words_file::finish_leftovers(ffmpeg, folder);
     leftovers(folder).into_iter().filter(|p| !belongs_to(p, current)).map(|part| {
         let name = part.file_name().map(|n| n.to_string_lossy().trim_end_matches(".recording.mkv").to_string()).unwrap_or_default();
         let out = part.with_file_name(format!("{name}.mp4"));
-        let notes: Notes = std::fs::read(notes_of(&out)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let notes_file = notes_of(&out);
+        let notes: Notes = std::fs::read(&notes_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let out = if notes.out.as_os_str().is_empty() || notes.out.exists() { out } else { notes.out };
-        rt.block_on(finish_file(ffmpeg, &part, &notes.sound, &notes.chapters, notes.secs, &out, notes.finish))
+        // Never over a finished file: one made already from this part (its part could not be removed then) or
+        // any other is kept, and this one gets a name of its own ("… (2).mp4").
+        let out = if out.exists() {
+            let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext = out.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+            super::named(out.parent().unwrap_or(folder), &stem, &ext)
+        } else { out };
+        let ended = rt.block_on(finish_file(ffmpeg, &part, &notes.sound, &notes.chapters, notes.secs, &out, notes.finish));
+        // Under a name of its own, `finish_file` removed that name's notes, not these.
+        if !part.exists() { let _ = std::fs::remove_file(&notes_file); }
+        ended
     }).collect()
 }
 

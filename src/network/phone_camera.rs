@@ -11,7 +11,6 @@ use super::websocket::{self, Message, Socket};
 use crate::{app::App, stream::phone_camera as cam};
 use axum::{
     Json, Router,
-    body::Bytes,
     extract::{DefaultBodyLimit, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -86,10 +85,15 @@ pub fn light(app: &App, name: &str) -> Value {
 fn is_jpeg(b: &[u8]) -> bool { b.len() > 4 && b[0] == 0xFF && b[1] == 0xD8 }
 
 /// One picture a request, when the WebSocket cannot connect.
-async fn frame(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<Named>, body: Bytes) -> Response {
-    if !same_origin(&headers) { return StatusCode::FORBIDDEN.into_response() }
-    if crate::server::phone_for(&app, &headers).is_none() { return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "pair first" }))).into_response() }
+async fn frame(State(app): State<Arc<App>>, Query(q): Query<Named>, req: Request) -> Response {
+    // The checks come before the picture is read: an unpaired phone is turned away without its upload being taken in.
+    let headers = req.headers();
+    if !same_origin(headers) { return StatusCode::FORBIDDEN.into_response() }
+    if crate::server::phone_for(&app, headers).is_none() { return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "pair first" }))).into_response() }
     let Some(name) = cam::clean_name(&q.name) else { return (StatusCode::BAD_REQUEST, Json(json!({ "error": "no name" }))).into_response() };
+    let Ok(body) = axum::body::to_bytes(req.into_body(), cam::MAX_PICTURE).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "picture too big" }))).into_response()
+    };
     if !is_jpeg(&body) { return (StatusCode::BAD_REQUEST, Json(json!({ "error": "not a picture" }))).into_response() }
     super::phone_link::sent(&app, super::phone_link::Kind::Camera, Some(name.clone()));
     cam::put(&name, body.to_vec());
@@ -233,6 +237,12 @@ mod tests {
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
         s.write_all(&post(&cookie, b"not a picture")).await.unwrap();
         assert!(head(&mut s).await.starts_with("HTTP/1.1 400"));
+        // An unpaired phone is turned away before its picture is read: the answer comes though the body never does.
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let ask = format!("POST /camera/frame?name=Side HTTP/1.1\r\nHost: {addr}\r\nCookie: rp_session=nope\r\nContent-Type: image/jpeg\r\nContent-Length: 1000000\r\n\r\n");
+        s.write_all(ask.as_bytes()).await.unwrap();
+        let h = tokio::time::timeout(std::time::Duration::from_secs(5), head(&mut s)).await.expect("an answer without the body");
+        assert!(h.starts_with("HTTP/1.1 401"), "{h}");
     }
 
     #[tokio::test]

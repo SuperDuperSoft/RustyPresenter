@@ -10,7 +10,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 /// At most this many results are listed.
@@ -41,14 +41,42 @@ impl Hit {
 
 /// The results for `query`, best first: those whose title holds every word, then those that hold them elsewhere (a
 /// song's lyrics, writers or CCLI number); A to Z within each. Nothing for an empty query.
-pub fn search(data: &Data, items: &[ItemRow], query: &str) -> Vec<Hit> {
+pub fn search(data: &Data, items: &[ItemRow], query: &str) -> Vec<Hit> { search_with(data, &song_words(data), items, query) }
+
+/// Each song's writers, CCLI number and words, lower-cased, in `data.songs` order (what a song is found by
+/// besides its title).
+fn song_words(data: &Data) -> Vec<String> {
+    data.songs.iter().map(|s| format!("{} {} {}", s.writers, s.ccli, s.lyrics).to_lowercase()).collect()
+}
+
+/// `song_words` for this data, made once and kept while it stays the same: typing in the box then never copies
+/// every song's words again (a big library made each key stall the window).
+fn song_words_kept(data: &Arc<Data>) -> Rc<Vec<String>> {
+    SONG_WORDS.with(|k| {
+        let mut k = k.borrow_mut();
+        if let Some((d, w)) = k.as_ref() && Arc::ptr_eq(d, data) { return w.clone() }
+        let w = Rc::new(song_words(data));
+        *k = Some((data.clone(), w.clone()));
+        w
+    })
+}
+
+/// `search`, with `song_words` given (index for index with `data.songs`).
+fn search_with(data: &Data, words_of: &[String], items: &[ItemRow], query: &str) -> Vec<Hit> {
     if query.trim().is_empty() { return Vec::new() }
     let in_service = |want: &dyn Fn(&ItemKind) -> bool| items.iter().find(|i| want(&i.item.kind)).map(|i| i.id);
     // (rank, hit): 0 the title matches, 1 something else does.
     let mut found: Vec<(u8, Hit)> = Vec::new();
     let rank = |title: &str, more: &str| if matches(title, query) { Some(0) } else if matches(&format!("{title} {more}"), query) { Some(1) } else { None };
-    for s in &data.songs {
-        let Some(r) = rank(&s.title, &format!("{} {} {}", s.writers, s.ccli, s.lyrics)) else { continue };
+    // The query's words, lower-cased once. A word is found in the title or in the song's other words (a word has
+    // no spaces, so this is the same as looking in them joined).
+    let wanted: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    for (i, s) in data.songs.iter().enumerate() {
+        let title = s.title.to_lowercase();
+        let more = words_of.get(i).map_or("", String::as_str);
+        let r = if wanted.iter().all(|w| title.contains(w.as_str())) { 0 }
+            else if wanted.iter().all(|w| title.contains(w.as_str()) || more.contains(w.as_str())) { 1 }
+            else { continue };
         let item = in_service(&|k| matches!(k, ItemKind::Song { song_id, .. } if *song_id == s.id));
         let tag = if item.is_some() { tag_both(&tag_song()) } else { tag_song() };
         found.push((r, Hit { target: Target::Song(s.id), item, icon: "song", title: s.title.clone(), sub: song_subtitle(s), tag }));
@@ -89,6 +117,8 @@ pub fn search(data: &Data, items: &[ItemRow], query: &str) -> Vec<Hit> {
 thread_local! {
     /// The open dialog's results, in the order they are listed.
     static HITS: RefCell<Vec<Hit>> = const { RefCell::new(Vec::new()) };
+    /// `song_words` of the data last searched (kept with that data, so it is known when the data changes).
+    static SONG_WORDS: RefCell<Option<(Arc<Data>, Rc<Vec<String>>)>> = const { RefCell::new(None) };
 }
 
 /// Opens the dialog with an empty box. Nothing over another dialog or before the first read.
@@ -109,7 +139,10 @@ pub fn open(op: &Rc<Operator>) {
         let words = op.ui.global::<QuickSearchDlg>().get_query().to_string();
         super::songselect::look_for(&op, &words)
     });
-    op.on_dialog_close(|_| HITS.with(|h| h.borrow_mut().clear()));
+    op.on_dialog_close(|_| {
+        HITS.with(|h| h.borrow_mut().clear());
+        SONG_WORDS.with(|k| k.borrow_mut().take());
+    });
 }
 
 /// Lists the results for `query`, the first one chosen.
@@ -117,7 +150,7 @@ fn show(op: &Operator, query: &str) {
     let hits = {
         let st = op.state.borrow();
         let Some(snap) = st.snap.as_ref() else { return };
-        search(&snap.data, &snap.items, query)
+        search_with(&snap.data, &song_words_kept(&snap.data), &snap.items, query)
     };
     let g = op.ui.global::<QuickSearchDlg>();
     let rows: Vec<QuickHit> = hits.iter().map(|h| QuickHit {

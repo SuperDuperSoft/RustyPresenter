@@ -1,6 +1,6 @@
 //! Media safety (N23) and Listen (N21). Every file added goes into the app's own `assets` folder as a copy
 //! (`Store::import_file`, `Store::publish`), so moving or deleting the original never breaks a slide. "Clean up
-//! unused media" takes out the library's files that no service or template uses, and deletes the files in that
+//! unused media" takes out the library's files that no service, template or walk-in music uses, and deletes the files in that
 //! folder that nothing uses any more. Called from `App::do_action`.
 use crate::app::{ActionError, App};
 use crate::live::{Frame, Live, MediaLayer, SlideLayer};
@@ -26,7 +26,7 @@ pub struct OnDisk { pub id: AssetId, pub bytes: u64, pub young: bool }
 /// What "Clean up unused media" would take out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Unused {
-    /// Library entries no service or template uses: (id, name).
+    /// Library entries no service, template or walk-in music uses: (id, name).
     pub entries: Vec<(Uuid, String)>,
     /// Files nothing would use once those are gone.
     pub files: Vec<AssetId>,
@@ -64,12 +64,14 @@ pub fn on_air(live: &Live) -> BTreeSet<AssetId> {
     set
 }
 
-/// The library entries no service or template uses (and not on air), and the files nothing uses once they are gone.
+/// The library entries no service, template or walk-in music uses (and not on air), and the files nothing uses once they are gone.
 /// A file younger than an hour is left, as an import may be about to add it.
 pub fn find(data: &Data, on_air: &BTreeSet<AssetId>, disk: &[OnDisk]) -> Unused {
     let items = data.services.iter().flat_map(|s| &s.items).chain(data.templates.iter().flat_map(|t| &t.items));
     let used: BTreeSet<Uuid> = items.filter_map(|i| match i.kind { ItemKind::Media { media_id, .. } => Some(media_id), _ => None }).collect();
-    let gone = |m: &crate::model::MediaFile| !used.contains(&m.id) && !on_air.contains(&m.asset);
+    // The walk-in music plays library files too (B2), so a song in its playlist is in use.
+    let music = walk_in_music(data);
+    let gone = |m: &crate::model::MediaFile| !used.contains(&m.id) && !on_air.contains(&m.asset) && !music.contains(&m.asset);
     let entries: Vec<(Uuid, String)> = data.media.iter().filter(|m| gone(m)).map(|m| (m.id, m.name.clone())).collect();
     let mut after = data.clone();
     after.media.retain(|m| !gone(m));
@@ -79,9 +81,16 @@ pub fn find(data: &Data, on_air: &BTreeSet<AssetId>, disk: &[OnDisk]) -> Unused 
 
 /// The files (and their total size) that nothing in `data` uses and that are not on air.
 pub fn loose_files(data: &Data, on_air: &BTreeSet<AssetId>, disk: &[OnDisk]) -> (Vec<AssetId>, u64) {
-    let keep = data.referenced_assets();
+    let mut keep = data.referenced_assets();
+    // Never delete a song the walk-in playlist still names, even if its library entry is gone.
+    keep.extend(walk_in_music(data));
     let files: Vec<&OnDisk> = disk.iter().filter(|f| !f.young && !keep.contains(&f.id) && !on_air.contains(&f.id)).collect();
     (files.iter().map(|f| f.id.clone()).collect(), files.iter().map(|f| f.bytes).sum())
+}
+
+/// The files the walk-in music playlist plays.
+fn walk_in_music(data: &Data) -> BTreeSet<AssetId> {
+    data.automation.music.tracks.iter().map(|t| t.asset.clone()).collect()
 }
 
 /// The files in the `assets` folder (no folders, no half-written `.part` files).
@@ -248,6 +257,18 @@ mod tests {
         let u = find(&d, &BTreeSet::new(), &disk(&["logo.png", "s1.png", "sun.jpg", "sun.jpg.jpg"]));
         assert_eq!(u.entries, [(pic.id, "Sunset".to_string())]);
         assert_eq!(u.files, ["sun.jpg.jpg"]);
+    }
+
+    #[test]
+    fn a_walk_in_song_is_never_cleaned_up() {
+        let mut d = Data::default();
+        let song = file("Walk-in song", "song.mp3");
+        d.automation.music.tracks.push(crate::automation::music::Track { id: Uuid::new_v4(), asset: "song.mp3".into(), title: "Walk-in song".into(), duration: None });
+        d.media = vec![song].into();
+        assert_eq!(find(&d, &BTreeSet::new(), &disk(&["song.mp3", "song.mp3.jpg"])), Unused::default());
+        // Its library entry deleted, the playlist still plays the file.
+        d.media = Vec::<MediaFile>::new().into();
+        assert!(loose_files(&d, &BTreeSet::new(), &disk(&["song.mp3"])).0.is_empty());
     }
 
     #[test]

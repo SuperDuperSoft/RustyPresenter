@@ -370,3 +370,25 @@ fn typing_and_restyling_a_box_with_mixed_looks_keeps_the_looks_that_stay() {
     assert!(style.bold && style.underline);
     assert!(paras.iter().flat_map(|p| &p.runs).all(|r| r.bold.is_none()));
 }
+
+#[test]
+fn a_copied_slide_keeps_its_steps_on_its_own_objects() {
+    use crate::design::{Anim, AnimKind, Effect, Start};
+    let mut d = Design::default();
+    d.objects.push(Obj::new(ObjKind::text("One\nTwo", TextStyle::default()), r(10.0, 10.0, 40.0, 20.0)));
+    d.objects.push(Obj::new(ObjKind::Shape { shape: Shape::Rect }, r(60.0, 10.0, 10.0, 10.0)));
+    let (t, sh) = (d.objects[0].id, d.objects[1].id);
+    d.anims = vec![
+        Anim { para: Some((1, 1)), ..Anim::new(t, AnimKind::Entrance, Effect::Fade, Start::OnClick) },
+        Anim::new(sh, AnimKind::Entrance, Effect::Appear, Start::OnClick),
+    ];
+    let mut e = Editor::new(vec![d]);
+    e.add_slide(true).unwrap();
+    let copy = e.slide();
+    assert_eq!(copy.steps(), 2);
+    assert!(copy.anims.iter().all(|a| copy.objects.iter().any(|o| o.id == a.obj)), "every step names an object on the copy");
+    assert_eq!(copy.anims[0].para, Some((1, 1)), "the paragraph build is kept");
+    // Showing and playing the copy used to loop for ever.
+    assert_eq!(copy.at_step(0).objects.len(), 1);
+    assert!(copy.play(1).is_some());
+}

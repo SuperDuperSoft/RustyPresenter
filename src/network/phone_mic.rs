@@ -62,15 +62,44 @@ pub fn secure_url(host: &str, port: u16) -> String {
     format!("https://{name}:{port}/stage-view/mic")
 }
 
+/// `from`: a number the page makes up when it starts sending, so two pages in one browser (which share its sign-in)
+/// are told apart. Pages from before it was sent leave it out.
 #[derive(Deserialize)]
-struct Ask { rate: Option<u32> }
+struct Ask { rate: Option<u32>, #[serde(default)] from: Option<String> }
 
-/// A piece of the phone's sound: 16-bit mono numbers at `rate`.
+/// The one sending a piece: the paired phone or the stage view sign-in, and the page's own number when it sends one.
+fn sender(app: &App, headers: &HeaderMap, from: Option<&str>) -> String {
+    let who = crate::server::phone_for(app, headers).map(|id| format!("phone {id}"))
+        .or_else(|| super::cookie(headers, "rp_stage").map(|t| format!("stage {}", crate::app::hash_token(&t))))
+        .unwrap_or_default();
+    let page: String = from.unwrap_or("").chars().take(64).collect();
+    format!("{who} {page}")
+}
+
+/// A sender that sent within this long keeps the stream's microphone; another phone is turned away meanwhile.
+const HOLDS: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Another phone is sending to the stream now: this one is not taken.
+fn busy() -> String { crate::tr!("Another phone is already sending sound to the stream. Stop it there first.") }
+
+/// A piece of the phone's sound: 16-bit mono numbers at `rate`. One phone at a time: two sending at once would be
+/// mixed into one stream as chopped, doubled-up pieces, so while one is sending another is told so and not taken.
 async fn sound(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<Ask>, body: Bytes) -> Response {
     if !super::stage_view::same_origin(&headers) { return StatusCode::FORBIDDEN.into_response() }
     if !may_send(&app, &headers) { return (StatusCode::FORBIDDEN, Json(json!({ "allowed": false, "text": tr::needs_pairing() }))).into_response() }
+    let me = sender(&app, &headers, q.from.as_deref());
+    let taken = {
+        let mut holder = app.net.mic_sender.lock().unwrap_or_else(|e| e.into_inner());
+        if holder.as_ref().is_some_and(|(who, at)| *who != me && at.elapsed() < HOLDS) {
+            // Not 403: the page takes that as "not paired" and stops.
+            return Json(json!({ "allowed": true, "taken": false, "text": busy() })).into_response();
+        }
+        let taken = phone_mic::hand_in(q.rate.unwrap_or(48_000), &body);
+        // Only a piece the stream took holds the microphone, so a phone turned away never keeps it from another.
+        if taken { *holder = Some((me, std::time::Instant::now())) }
+        taken
+    };
     super::phone_link::sent(&app, super::phone_link::Kind::Mic, super::phone_link::phone_name(&app, &headers));
-    let taken = phone_mic::hand_in(q.rate.unwrap_or(48_000), &body);
     Json(json!({ "allowed": true, "taken": taken, "text": if taken { tr::sending() } else { tr::not_taken() } })).into_response()
 }
 
@@ -88,7 +117,7 @@ mod tests {
         let host = origin.and_then(|o| o.split_once("://")).map_or("192.168.1.5:4318", |(_, h)| if h.starts_with("evil") { "192.168.1.5:4318" } else { h });
         h.insert(header::HOST, host.parse().unwrap());
         if let Some(o) = origin { h.insert(header::ORIGIN, o.parse().unwrap()); }
-        let r = sound(State(app.clone()), h, Query(Ask { rate: Some(48_000) }), Bytes::from(body)).await;
+        let r = sound(State(app.clone()), h, Query(Ask { rate: Some(48_000), from: None }), Bytes::from(body)).await;
         let status = r.status();
         let b = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
         (status, serde_json::from_slice(&b).unwrap_or_default())
@@ -132,6 +161,35 @@ mod tests {
         app.phones.lock().unwrap().push(crate::app::Phone { id: uuid::Uuid::new_v4(), name: "Pixel".into(), hash: crate::app::hash_token("tok"), last_seen: crate::app::now_secs(), may_draw: true });
         let (status, v) = post_with(&app, Some("http://192.168.1.5:4318"), Some("rp_session=tok".into()), pcm).await;
         assert_eq!((status, v["allowed"].as_bool()), (StatusCode::OK, Some(true)));
+    }
+
+    /// B26: two phones sending at once are not mixed into one stream: the second is told another is sending, until
+    /// the first stops.
+    #[tokio::test]
+    async fn one_phone_at_a_time_sends_sound() {
+        let _turn = phone_mic::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let app = test_app();
+        for (name, tok) in [("Pixel", "a"), ("iPhone", "b")] {
+            app.phones.lock().unwrap().push(crate::app::Phone { id: uuid::Uuid::new_v4(), name: name.into(), hash: crate::app::hash_token(tok), last_seen: crate::app::now_secs(), may_draw: true });
+        }
+        let pcm: Vec<u8> = [100i16, -100].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let page = Some("http://192.168.1.5:4318");
+        let rx = phone_mic::listen();
+        let (_, v) = post_with(&app, page, Some("rp_session=a".into()), pcm.clone()).await;
+        assert_eq!(v["taken"].as_bool(), Some(true));
+        let (status, v) = post_with(&app, page, Some("rp_session=b".into()), pcm.clone()).await;
+        assert_eq!((status, v["allowed"].as_bool(), v["taken"].as_bool(), v["text"].as_str()), (StatusCode::OK, Some(true), Some(false), Some(busy().as_str())));
+        assert_eq!(rx.try_iter().count(), 1, "only the first phone's sound");
+        assert_eq!(post_with(&app, page, Some("rp_session=a".into()), pcm.clone()).await.1["taken"].as_bool(), Some(true), "the first goes on");
+        // The first stopped a while ago: the second takes over.
+        if let Some((_, at)) = app.net.mic_sender.lock().unwrap().as_mut() { *at -= HOLDS }
+        assert_eq!(post_with(&app, page, Some("rp_session=b".into()), pcm).await.1["taken"].as_bool(), Some(true));
+        drop(rx);
+        // Two pages open in one browser share its sign-in, but not their own numbers.
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, "rp_session=a".parse().unwrap());
+        assert_ne!(sender(&app, &h, Some("1")), sender(&app, &h, Some("2")));
+        assert_eq!(sender(&app, &h, None), sender(&app, &h, None));
     }
 
     #[test]

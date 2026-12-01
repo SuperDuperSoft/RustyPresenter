@@ -181,3 +181,17 @@ fn notes_kept_only_when_they_line_up() {
     assert_eq!(line_up(Some(vec![String::new(); 3]), 3), Vec::<String>::new(), "no notes at all");
     assert_eq!(line_up(None, 3), Vec::<String>::new());
 }
+
+/// A crafted file nested far deeper than any real one is refused rather than walked: the readers call themselves once
+/// per level, and a stack overflow would close the app.
+#[test]
+fn deeply_nested_xml_is_refused() {
+    let n = 100_000;
+    assert!(parse_xml(&format!("{}{}", "<a>".repeat(n), "</a>".repeat(n))).is_none());
+    assert!(parse_xml("<a><b>words</b></a>").is_some());
+    let content = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0">
+<office:body><office:presentation><draw:page draw:name="page1"><presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>{}deep{}</text:p></draw:text-box></draw:frame></presentation:notes></draw:page></office:presentation></office:body></office:document-content>"#, "<text:span>".repeat(n), "</text:span>".repeat(n));
+    let file = zip_of(&[("mimetype".into(), "application/vnd.oasis.opendocument.presentation".into()), ("content.xml".into(), content)]);
+    assert_eq!(odp(Cursor::new(file)), None);
+}

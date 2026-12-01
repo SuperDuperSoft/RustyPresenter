@@ -62,7 +62,10 @@ fn wrap(text: &str, w: f32, size: f32, bold: bool) -> (usize, bool) {
 /// The sizes tried, % of the screen's height: from `max` down to `min` in 0.4 steps, then on to the floor in
 /// 0.2 steps (`fitAll` in `stage-view.js`).
 pub fn steps(max: f32, min: f32) -> Vec<f32> {
-    let (max, min) = (max.max(0.5), min.max(0.5).min(max.max(0.5)));
+    // Capped at 100% of the screen: the sizes come from the computer's message, and a huge (or infinite) one
+    // would make `s - 0.4` round back to `s`, so the loop below would never end. max()/min() also turn NaN into 0.5.
+    let max = max.max(0.5).min(100.0);
+    let min = min.max(0.5).min(max);
     let mut out = vec![];
     let mut s = max;
     out.push(s);
@@ -229,6 +232,16 @@ mod tests {
         assert!(s.contains(&4.0));
         assert!((s.last().unwrap() - FLOOR).abs() < 1e-4, "on down to the floor");
         assert_eq!(steps(1.0, 1.0), vec![1.0], "already below the floor");
+    }
+
+    /// Sizes from a broken or hostile computer still end, and in a sane number of steps.
+    #[test]
+    fn huge_or_odd_sizes_still_end() {
+        for (max, min) in [(1e9, 1.0), (1e9, 1e9), (f32::INFINITY, 2.0), (f32::NAN, f32::NAN), (50.0, f32::INFINITY)] {
+            let s = steps(max, min);
+            assert!(!s.is_empty() && s.len() < 600, "{max} {min}: {}", s.len());
+            assert!(s.iter().all(|v| v.is_finite() && *v <= 100.0), "{max} {min}");
+        }
     }
 
     #[test]

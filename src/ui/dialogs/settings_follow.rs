@@ -6,7 +6,7 @@ use crate::{
     ui::{SettingsDlg, operator::window::Operator},
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc};
 use uuid::Uuid;
 
 /// The jump strictness Settings allows (words heard on the other slide).
@@ -22,6 +22,9 @@ thread_local! {
     /// Test's listening (and what it hears), until the dialog closes, and the timer that moves the meter.
     static TEST: RefCell<Option<(audio::Capture, std::sync::mpsc::Receiver<crate::follow::FollowEvent>)>> = const { RefCell::new(None) };
     static METER: slint::Timer = slint::Timer::default();
+    /// Counts Test's starts and stops, so a start that finishes after a newer one (or after Settings closed) is
+    /// let go instead of kept.
+    static TEST_RUN: Cell<u64> = const { Cell::new(0) };
     /// Practice: the songs offered (as service items) and the recording chosen.
     static PRACTICE: RefCell<(Vec<ServiceItem>, Option<PathBuf>)> = const { RefCell::new((Vec::new(), None)) };
     /// Moves the practice tape's clock while Settings is open.
@@ -221,15 +224,25 @@ fn order_learn(op: &Rc<Operator>) {
     });
 }
 
-/// Start recording, or stop. Starting listens to the sound input (FFmpeg), so off the UI thread.
+/// Start recording, or stop. Both wait on the sound input (FFmpeg starting, or its thread being joined), so off
+/// the UI thread.
 fn tape_toggle(op: &Rc<Operator>) {
     let app = op.app().clone();
-    if app.tape.on() {
-        let dir = app.stop_tape();
-        let said = dir.map(|d| crate::tr!("Saved: {folder}", folder = d.display().to_string()));
-        return tape_show(op, Some(said.unwrap_or_default()));
-    }
     let g = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
+    if app.tape.on() {
+        // Stopping joins the capture's thread: busy until it is done (the button waits too).
+        g.set_tape_busy(true);
+        let me = Rc::downgrade(op);
+        op.ops().blocking(move || app.stop_tape(), move |done| if let Some(op) = me.upgrade() {
+            crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>().set_tape_busy(false);
+            let said = match done {
+                Some(dir) => dir.map(|d| crate::tr!("Saved: {folder}", folder = d.display().to_string())).unwrap_or_default(),
+                None => crate::ui::operator::strings::action_stopped(),
+            };
+            tape_show(&op, Some(said));
+        });
+        return;
+    }
     g.set_tape_busy(true);
     let me = Rc::downgrade(op);
     let done = move |r: Result<PathBuf, String>| {
@@ -364,19 +377,47 @@ fn review_lines(op: &Operator) -> Vec<String> {
     log_lines(&entries, |id| snap.as_ref().and_then(|s| s.items.iter().find(|i| i.id == id)).map(|i| i.title.clone()))
 }
 
+/// What Test listens with, and what it hears.
+type Listening = (audio::Capture, std::sync::mpsc::Receiver<crate::follow::FollowEvent>);
+
 /// Test: listens to the chosen input until the dialog closes, the meter showing its level, or says why it can't.
+/// Finding the input and starting FFmpeg take a second or more, so they are done off the window's thread (the
+/// operator window shares it).
 fn test(op: &Rc<Operator>) {
     let g = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
-    stop();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let device = read_device(&g).or_else(|| audio::input_devices().into_iter().next());
-    let started = match device {
-        Some(d) => audio::Capture::start(&d, Box::new(audio::NoEar), tx),
-        None => Err(crate::tr!("no microphone or line-in found")),
+    stop_test();
+    let run = TEST_RUN.with(|r| { r.set(r.get() + 1); r.get() });
+    let device = read_device(&g);
+    let none = crate::tr!("no microphone or line-in found");
+    let work = move || -> Result<Listening, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        match device.or_else(|| audio::input_devices().into_iter().next()) {
+            Some(d) => audio::Capture::start(&d, Box::new(audio::NoEar), tx).map(|c| (c, rx)),
+            None => Err(none),
+        }
     };
+    let me = Rc::downgrade(op);
+    let done = move |started: Result<Listening, String>| {
+        // Settings closed, or Test was pressed again, meanwhile: this listening is not wanted (dropping it stops it).
+        if TEST_RUN.with(Cell::get) != run { return drop(started) }
+        let Some(op) = me.upgrade() else { return };
+        test_started(&op, started);
+    };
+    if op.ops().is_inline() { return done(work()) }
+    g.set_follow_test_result(crate::tr!("Starting…").into());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if let Err(e) = std::thread::Builder::new().name("follow-test".into()).spawn(move || { let _ = tx.send(work()); }) {
+        return g.set_follow_test_result(crate::tr!("Can't listen to this input: {error}", error = e.to_string()).into());
+    }
+    let _ = slint::spawn_local(async move { if let Ok(r) = rx.await { done(r) } });
+}
+
+/// Test's listening has started (the meter moves), or it says why it can't.
+fn test_started(op: &Rc<Operator>, started: Result<Listening, String>) {
+    let g = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
     let said = match started {
         Ok(c) => {
-            TEST.with(|t| *t.borrow_mut() = Some((c, rx)));
+            TEST.with(|t| *t.borrow_mut() = Some(c));
             let me = Rc::downgrade(op);
             METER.with(|m| m.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
                 let Some(op) = me.upgrade() else { return };
@@ -393,8 +434,16 @@ fn test(op: &Rc<Operator>) {
 /// Stops Test's listening (the dialog closed).
 pub(super) fn stop() {
     TAPE_CLOCK.with(|t| t.stop());
+    stop_test();
+}
+
+/// Stops Test's listening, and one still starting is not kept when it comes.
+fn stop_test() {
+    TEST_RUN.with(|r| r.set(r.get() + 1));
     METER.with(|m| m.stop());
-    TEST.with(|t| t.borrow_mut().take());
+    // Taken out first and dropped with no borrow held (dropping waits for its thread).
+    let was = TEST.with(|t| t.borrow_mut().take());
+    drop(was);
 }
 
 #[cfg(test)]

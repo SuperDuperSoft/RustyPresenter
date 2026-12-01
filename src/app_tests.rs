@@ -293,6 +293,40 @@ async fn a_screen_that_did_not_open_is_not_saved_as_on() {
     assert_eq!(app.store.load().unwrap().settings.screens, before, "on the disk too");
 }
 
+/// B48: "Audience screen in a window" saves where the audience screen showed, so turning it off after a restart
+/// still puts the projector back; a screen placed by hand forgets it.
+#[tokio::test]
+async fn the_audience_screen_in_a_window_puts_the_projector_back_from_the_saved_data() {
+    struct NoDesk;
+    impl Screens for NoDesk {
+        fn open(&self, _: &str, _: Option<&str>) -> Result<(), String> { Ok(()) }
+        fn close(&self, _: &str) {}
+        fn open_roles(&self) -> Vec<String> { vec![] }
+        fn monitors(&self) -> Vec<Monitor> { vec![] }
+    }
+    let app = test_app();
+    app.set_screens(Arc::new(NoDesk));
+    let projector = ScreenTarget::Monitor("DISPLAY2".into());
+    app.edit(|d| { d.settings.screens.assign("audience", projector.clone()); Ok(()) }).unwrap();
+    let id = app.data().settings.screens.audience.screens[0].id;
+    app.do_action("screens/room_window", br#"{"on":true}"#).await.unwrap();
+    let saved = app.store.load().unwrap().settings.screens;
+    assert_eq!(saved.audience.screens[0].output().target, ScreenTarget::Window);
+    assert_eq!(saved.audience_before_window, Some((id, projector.clone(), true)), "saved on the disk");
+    // Again while on: what was saved stays.
+    app.do_action("screens/room_window", br#"{"on":true}"#).await.unwrap();
+    assert_eq!(app.data().settings.screens.audience_before_window, Some((id, projector.clone(), true)));
+    app.do_action("screens/room_window", br#"{"on":false}"#).await.unwrap();
+    let s = app.data().settings.screens.clone();
+    assert_eq!((s.audience.on, s.audience.screens[0].output().target, s.audience_before_window), (true, projector.clone(), None));
+    // Placed by hand while in a window: off just switches the audience screens off.
+    app.do_action("screens/room_window", br#"{"on":true}"#).await.unwrap();
+    app.do_action("screens/update", format!(r#"{{"id":"{id}","target":{{"kind":"window"}}}}"#).as_bytes()).await.unwrap();
+    assert_eq!(app.data().settings.screens.audience_before_window, None);
+    app.do_action("screens/room_window", br#"{"on":false}"#).await.unwrap();
+    assert!(!app.data().settings.screens.audience.on);
+}
+
 /// Q27: the copy the 30-second check works on shares the library's lists.
 #[tokio::test]
 async fn a_copy_of_the_data_for_a_check_shares_the_library() {
@@ -371,6 +405,19 @@ async fn an_older_save_never_lands_over_a_newer_one() {
     assert_eq!(app.store.load().unwrap().settings.translation, "NEW");
     // An edit still saves.
     app.edit(|d| { d.settings.translation = "WEB".into(); Ok(()) }).unwrap();
+    assert_eq!(app.store.load().unwrap().settings.translation, "WEB");
+}
+
+#[tokio::test]
+async fn a_save_that_failed_is_written_later() {
+    let app = test_app();
+    let path = app.store.data_path();
+    let _ = std::fs::remove_file(&path);
+    // Something in the way of data.json: the edit stays in memory, the save fails.
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(app.edit(|d| { d.settings.translation = "WEB".into(); Ok(()) }).is_err());
+    std::fs::remove_dir_all(&path).unwrap();
+    app.save_if_unsaved();
     assert_eq!(app.store.load().unwrap().settings.translation, "WEB");
 }
 
@@ -1425,4 +1472,29 @@ fn online_text_comes_back_from_the_cache_when_the_service_opens() {
     drop(d);
     assert!(app.preflight().iter().any(|l| l.ends_with("NIV isn't ready offline for John 3:16. Open this service once with internet.")), "{:?}", app.preflight());
     assert!(!app.preflight().iter().any(|l| l.contains("ESV isn't ready")));
+}
+
+#[test]
+fn online_text_found_is_kept_even_when_the_cache_refuses_it() {
+    // Philemon 1:1-25 is the whole book: the cache never keeps it, so the fetched text must go in directly.
+    let root = std::env::temp_dir().join(format!("rp-test-{}", Uuid::new_v4()));
+    let store = Store::open(root.clone()).unwrap();
+    let passage = |reference: &str| ServiceItem { id: Uuid::new_v4(), kind: ItemKind::Scripture { reference: reference.into(), translation: "ESV".into(), verses: vec![], per_slide: 0, text_size: 0,
+        also: vec![], layout: Default::default(), breaks: Default::default() }, background: None, notes: String::new(), theme: None };
+    let mut data = Data::default();
+    data.services[0].items.push(passage("Philemon 1:1-25"));
+    data.services[0].items.push(passage("Jude 1:1-25"));
+    let app = App::new(store, data, 0, None);
+    let rev = app.data_rev();
+    app.online_text_from_cache();
+    assert_eq!(app.data_rev(), rev, "nothing found in the cache: the data is left as it was");
+    assert!(bible::sources::cached(&root, "ESV", "Philemon 1:1-25").is_none());
+    let text = vec![VerseText { reference: "Philemon 1:1".into(), text: "Paul, a prisoner".into(), id: None, through: None }];
+    let found: OnlineText = [(("ESV".to_string(), "Philemon 1:1-25".to_string()), text)].into_iter().collect();
+    app.fill_online_text(&found);
+    let d = app.data();
+    let ItemKind::Scripture { verses, .. } = &d.services[0].items[0].kind else { panic!() };
+    assert_eq!(verses[0].text, "Paul, a prisoner");
+    let ItemKind::Scripture { verses, .. } = &d.services[0].items[1].kind else { panic!() };
+    assert!(verses.is_empty(), "only the passage that was found is filled");
 }

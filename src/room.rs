@@ -41,12 +41,15 @@ const KINDS: [Kind; 6] = [Kind::Background, Kind::Media, Kind::Slide, Kind::Logo
 #[derive(Clone, Default)]
 struct Layers {
     keys: [Option<LayerKey>; 6], video: bool, version: Option<u64>, theme: String,
+    /// The text of the bound overlays (a clock, a countdown) when this was planned. Kept apart from `theme` so a
+    /// new second never replaces a plan that is still loading (B5).
+    bound: String,
     /// N9: the theme the slide is drawn with, and the slide without it.
     look: String, content: Option<String>,
 }
 
 impl Layers {
-    fn of(view: &LiveView, theme: String) -> Self {
+    fn of(view: &LiveView, theme: String, bound: String) -> Self {
         let f = &view.frame;
         // A slide with its own theme (taken live with one) keys on it alone, so editing the church default never
         // prepares it again; one from an older `live-state.json` follows the view's theme.
@@ -61,10 +64,10 @@ impl Layers {
             f.media.as_ref().map(|m| LayerKey::Media(m.inst)),
             slide,
             f.logo.then(|| LayerKey::Logo(view.logo.clone().unwrap_or_default())),
-            (!f.overlays.is_empty()).then(|| LayerKey::Overlays(overlays_key(view))),
+            (!f.overlays.is_empty()).then(|| LayerKey::Overlays(overlays_key(view, &bound))),
             f.audio.as_ref().map(|a| LayerKey::Audio(a.inst)),
         ];
-        Self { keys, video: is_video(f), version: Some(view.version), theme, look, content }
+        Self { keys, video: is_video(f), version: Some(view.version), theme, bound, look, content }
     }
 }
 
@@ -78,9 +81,9 @@ fn look_and_content(view: &LiveView) -> (String, Option<String>) {
 
 /// What the overlay layer shows: its slots without their instance numbers, the font they fall back to and the text
 /// of the bound ones (a clock) right now, so a new minute prepares the overlays again and nothing else.
-fn overlays_key(view: &LiveView) -> String {
+fn overlays_key(view: &LiveView, bound: &str) -> String {
     let slots: Vec<_> = view.frame.overlays.iter().map(|o| (&o.key, o.z, &o.source, &o.place)).collect();
-    format!("{}:{}:{}", serde_json::to_string(&slots).unwrap_or_default(), view.theme.font, bound_now(view))
+    format!("{}:{}:{}", serde_json::to_string(&slots).unwrap_or_default(), view.theme.font, bound)
 }
 
 /// The text of every bound overlay (a clock) at this moment.
@@ -116,11 +119,18 @@ impl RoomState {
 
     /// What to change for `view`; `None` when neither the version nor the theme/logo changed
     /// since the newest plan (only pause state may differ, see `pause_sync`).
-    pub fn plan(&mut self, view: &LiveView) -> Option<Plan> {
-        let theme = format!("{}:{}:{}", theme_json(view), serde_json::to_string(&view.logo).unwrap_or_default(), bound_now(view));
-        let last = self.pending.as_ref().map_or(&self.shown, |(_, l)| l);
-        if last.version == Some(view.version) && last.theme == theme { return None; }
-        let next = Layers::of(view, theme);
+    pub fn plan(&mut self, view: &LiveView) -> Option<Plan> { self.plan_with(view, bound_now(view)) }
+
+    /// `plan` with the bound overlays' text given, so tests can change the second.
+    fn plan_with(&mut self, view: &LiveView, bound: String) -> Option<Plan> {
+        let theme = format!("{}:{}", theme_json(view), serde_json::to_string(&view.logo).unwrap_or_default());
+        match &self.pending {
+            // B5: while a plan is still loading, a new second on a clock or countdown must not start it over (a slow
+            // video or camera would never get on screen). The tick after it is shown brings the new text.
+            Some((_, p)) => if p.version == Some(view.version) && p.theme == theme { return None },
+            None => if self.shown.version == Some(view.version) && self.shown.theme == theme && self.shown.bound == bound { return None },
+        }
+        let next = Layers::of(view, theme, bound);
         let mut prepare = vec![];
         let mut remove = vec![];
         for (i, kind) in KINDS.into_iter().enumerate() {
@@ -341,6 +351,25 @@ mod tests {
         let p = r.plan(&view(4, f)).unwrap();
         assert!(p.prepare.is_empty());
         assert_eq!(p.remove, vec![Kind::Overlays]);
+    }
+
+    /// B5: a countdown's new second never starts over a video that is still loading; it follows once it is up.
+    #[test]
+    fn a_new_second_never_restarts_a_plan_still_loading() {
+        let mut r = RoomState::new();
+        let f = Frame { slide: text("a"), overlays: vec![sign("Countdown")], ..Default::default() };
+        show(&mut r, &view(1, f.clone()));
+        let v = view(2, Frame { media: video(5, false), ..f });
+        let p = r.plan_with(&v, "9:59".into()).expect("the video");
+        assert_eq!(kinds(&p), vec![Kind::Media, Kind::Overlays]);
+        assert!(r.plan_with(&v, "9:58".into()).is_none(), "the video keeps loading");
+        let mut look = v.clone();
+        look.theme.size += 10;
+        let q = r.plan_with(&look, "9:58".into()).expect("a real change of look still replaces it");
+        assert!(matches!(r.ready(p.token), Ready::Stale));
+        assert!(matches!(r.ready(q.token), Ready::Swap { .. }));
+        let next = r.plan_with(&look, "9:57".into()).expect("the new second once it is up");
+        assert_eq!(kinds(&next), vec![Kind::Overlays]);
     }
 
     #[test]

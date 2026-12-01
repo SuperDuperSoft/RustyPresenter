@@ -27,7 +27,7 @@ pub struct Device {
 
 /// Twitch's answer: its JSON, and its own words when it said no (`message`).
 async fn answer(r: Result<reqwest::Response, reqwest::Error>) -> Result<Value, String> {
-    let r = r.map_err(|e| e.to_string())?;
+    let r = r.map_err(|e| e.without_url().to_string())?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or_default();
     if status.is_success() { return Ok(v) }
@@ -77,12 +77,15 @@ pub async fn wait(client: &reqwest::Client, ends: &Ends, ids: &Ids, device: &Dev
     Ok((format!("{id}|{login}|{refresh}"), name))
 }
 
-/// Sets the channel's title and gets its stream key. What is kept is renewed (a refresh token works once).
-pub async fn prepare(client: &reqwest::Client, ends: &Ends, ids: &Ids, saved: &str, details: &Details) -> Result<Live, String> {
+/// Sets the channel's title and gets its stream key. What is kept is renewed (a refresh token works once): the
+/// renewed one is handed to `keep_now` as soon as it comes, before the calls that can still fail, as the old one
+/// no longer works.
+pub async fn prepare(client: &reqwest::Client, ends: &Ends, ids: &Ids, saved: &str, details: &Details, keep_now: &(dyn Fn(&str) + Sync)) -> Result<Live, String> {
     let mut parts = saved.splitn(3, '|');
     let (Some(id), Some(login), Some(refresh)) = (parts.next(), parts.next(), parts.next()) else { return Err("the sign-in is not complete".into()) };
     let (access, lasts, new_refresh) = renew(client, ends, ids, refresh).await?;
     let renewed = Some(format!("{id}|{login}|{new_refresh}"));
+    keep_now(&format!("{id}|{login}|{new_refresh}"));
     let auth = |b: reqwest::RequestBuilder| b.bearer_auth(&access).header("Client-Id", &ids.twitch_client);
     let title: String = details.title.chars().take(140).collect();
     answer(auth(client.patch(format!("{}/channels", ends.helix))).query(&[("broadcaster_id", id)]).json(&serde_json::json!({ "title": title })).send().await).await?;

@@ -10,11 +10,29 @@ use std::sync::{Arc, Mutex};
 /// layer as a PNG).
 pub struct PhoneAnim { pub version: u64, pub width: u32, pub json: Value, pub pics: Vec<(Vec<u8>, &'static str)> }
 
-static LAST: Mutex<Option<Arc<PhoneAnim>>> = Mutex::new(None);
+/// The groups made lately, one per width asked (a phone and a tablet ask different widths, and each fetches its
+/// pictures after: with one kept, the other's drawing knocked them out and that phone showed broken pictures).
+static MADE: Mutex<Vec<Arc<PhoneAnim>>> = Mutex::new(Vec::new());
+/// Held while a group is drawn: two phones of one width share one drawing, and drawings for different widths come
+/// one after another, not all at once while the room plays the animation.
+static MAKING: Mutex<()> = Mutex::new(());
+/// The most groups kept (each holds a picture per layer, up to 1920 pixels wide).
+const KEEP: usize = 4;
 
-/// The group made last, when it is for `version` at `width`.
+/// The group made for `version` at `width`, while it is kept.
 pub fn cached(version: u64, width: u32) -> Option<Arc<PhoneAnim>> {
-    LAST.lock().unwrap().clone().filter(|a| a.version == version && a.width == width)
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|a| a.version == version && a.width == width).cloned()
+}
+
+/// Keeps `a` in `made`: older versions are let go (no phone asks for them again), newer ones stay (a slow drawing
+/// of an older one must not push them out), and at most `KEEP`, the oldest versions going first.
+fn keep(made: &mut Vec<Arc<PhoneAnim>>, a: Arc<PhoneAnim>) {
+    made.retain(|o| o.version >= a.version && !(o.version == a.version && o.width == a.width));
+    made.push(a);
+    while made.len() > KEEP {
+        let Some(i) = made.iter().enumerate().min_by_key(|(_, o)| o.version).map(|(i, _)| i) else { break };
+        made.remove(i);
+    }
 }
 
 /// Frames per group: about one each 60 ms, at least 2, at most 30.
@@ -93,6 +111,10 @@ pub fn live_group(app: &App, size: (u32, u32)) -> Option<LiveGroup> {
 pub fn phone_anim(app: &App, width: u32) -> Result<Option<Arc<PhoneAnim>>, String> {
     let size = crate::server::live_slide_size(width, app.room_canvas());
     if let Some(a) = cached(app.live().version, size.0) { return Ok(Some(a)) }
+    // Runs off the async workers (`spawn_blocking`), so waiting here holds up no other request.
+    let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    // Another phone of this width may have had it drawn while this one waited.
+    if let Some(a) = cached(app.live().version, size.0) { return Ok(Some(a)) }
     let Some(g) = live_group(app, size) else { return Ok(None) };
     let rgb: Vec<u8> = g.base.as_bytes().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
     let mut jpeg = Vec::new();
@@ -102,7 +124,7 @@ pub fn phone_anim(app: &App, width: u32) -> Result<Option<Arc<PhoneAnim>>, Strin
     let imgs = anim::Layers { canvas: size, layers: g.layers }.images();
     let json = describe(&g.play, &imgs, size, g.lead_ms);
     let made = Arc::new(PhoneAnim { version: g.version, width: size.0, json, pics });
-    *LAST.lock().unwrap() = Some(made.clone());
+    keep(&mut MADE.lock().unwrap_or_else(|e| e.into_inner()), made.clone());
     Ok(Some(made))
 }
 
@@ -131,5 +153,25 @@ mod tests {
         assert!(top > 50.0 && top < 51.0, "nearly all of it shows: {top}");
         assert_eq!(c[10], json!([1.0, 0.0, 0.0, 0.0, 0.0]), "no cut once it is in");
         assert!(v.to_string().len() < 2000, "small: {}", v.to_string().len());
+    }
+
+    /// B64/B65: a phone and a tablet asking different widths both keep their group until the next version.
+    #[test]
+    fn a_group_is_kept_per_width_until_a_newer_version() {
+        let a = |version, width| Arc::new(PhoneAnim { version, width, json: Value::Null, pics: Vec::new() });
+        let has = |m: &Vec<Arc<PhoneAnim>>| { let mut k: Vec<(u64, u32)> = m.iter().map(|a| (a.version, a.width)).collect(); k.sort(); k };
+        let mut made = Vec::new();
+        keep(&mut made, a(5, 1170));
+        keep(&mut made, a(5, 1920));
+        assert_eq!(has(&made), [(5, 1170), (5, 1920)], "the tablet's does not knock out the phone's");
+        keep(&mut made, a(5, 1920));
+        assert_eq!(made.len(), 2, "one per width");
+        keep(&mut made, a(6, 1170));
+        assert_eq!(has(&made), [(6, 1170)], "an older version is let go");
+        keep(&mut made, a(5, 1920));
+        assert_eq!(has(&made), [(5, 1920), (6, 1170)], "a late drawing of an older one does not push out the newer");
+        for w in [640, 800, 960, 1280] { keep(&mut made, a(6, w)) }
+        assert_eq!(made.len(), KEEP);
+        assert!(made.iter().all(|a| a.version == 6), "the oldest go first");
     }
 }

@@ -54,9 +54,10 @@ pub(crate) struct Seen { phone: Option<String>, at: Instant, sent: Option<(Insta
 const SENDING: Duration = Duration::from_secs(2);
 
 /// The phone server's host as phones reach it (this computer's network address, never a name a phone cannot look
-/// up), from the remote's address.
+/// up), from the remote's address as it is now (`super::lan_url`).
 pub fn host(app: &App) -> Option<String> {
-    let host = app.lan_url.as_deref()?.strip_prefix("http://")?.split('/').next()?;
+    let lan_url = super::lan_url(app);
+    let host = lan_url.as_deref()?.strip_prefix("http://")?.split('/').next()?;
     let ip = host.rsplit_once(':').map_or(host, |(ip, _)| ip);
     (!ip.is_empty()).then(|| ip.to_string())
 }

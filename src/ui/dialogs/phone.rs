@@ -61,7 +61,8 @@ fn phone_ids(op: &Operator) -> Vec<Uuid> {
 fn draw(op: &Operator) {
     let Some(s) = op.state.borrow().snap.clone() else { return };
     let g = op.ui.global::<PhoneDialogState>();
-    g.set_lan_url(s.lan_url.as_deref().unwrap_or_default().into());
+    // The address as it is now (it follows the Wi-Fi), not as it was at start.
+    g.set_lan_url(crate::network::lan_url(op.app()).unwrap_or_default().into());
     g.set_pin("".into());
     g.set_countdown("".into());
     g.set_has_qr(false);

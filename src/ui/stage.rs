@@ -10,7 +10,7 @@ use crate::{
     timers::TimersView,
 };
 use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
-use std::{collections::HashMap, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
+use std::{collections::HashMap, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::stage::view::label;
@@ -86,9 +86,10 @@ fn fit_notes(ui: &StageWindow) {
 
 fn clock(t: chrono::NaiveTime) -> String { view::clock(t, false, false) }
 
-/// What the window draws: the live view, the stage layout and the live item's slides (for "next section").
+/// What the window draws: the live view, the stage layout and the live item's slides (for "next section"; shared,
+/// so the clock's redraw every second does not copy a long item's slides).
 #[derive(Clone)]
-struct Shown { live: LiveUpdate, layout: StageLayout, slides: Vec<Slide>, timers: Arc<TimersView>, next_picture: Option<super::thumbs::Pixels>,
+struct Shown { live: LiveUpdate, layout: StageLayout, slides: Arc<[Slide]>, timers: Arc<TimersView>, next_picture: Option<super::thumbs::Pixels>,
     /// The live designed slide's picture, and its click group to play once (taken by the window) when it is new.
     live_picture: Option<super::thumbs::Pixels>, group: Option<Arc<Mutex<Option<LiveGroup>>>> }
 
@@ -102,7 +103,9 @@ fn read(app: &App, live: LiveUpdate, screen: &StageScreen) -> Shown {
         let d = app.data();
         stage::active_layout(&d.stage_layouts, None, None, Some(d.settings.stage.layout)).clone()
     };
-    let slides = if layout.id == presets::CLASSIC { vec![] } else { app.live().item.as_ref().map(|i| i.slides.clone()).unwrap_or_default() };
+    // What the live view and the data were when this was read: the pictures and slides kept are redone when it moves.
+    let at = (live.version, screen.data_gen.load(Ordering::Acquire));
+    let slides = if layout.id == presets::CLASSIC { Arc::default() } else { screen.slides(app, at) };
     let timers = app.timers();
     // The slide pictures the boxes will show (current and next PowerPoint slides), decoded here, not on the window.
     let contents: Vec<CellContent> = {
@@ -113,7 +116,7 @@ fn read(app: &App, live: LiveUpdate, screen: &StageScreen) -> Shown {
     let dir = app.store.assets();
     for c in &contents { if let CellContent::Picture { asset, .. } = c { screen.slide_pictures.load(&dir, asset) } }
     let wants = contents.iter().any(|c| matches!(c, CellContent::NextPicture { .. } | CellContent::Designed { next: true, .. }));
-    let next_picture = wants.then(|| pictures.get(app, live.version));
+    let next_picture = wants.then(|| pictures.get(app, at));
     // A designed slide live: its picture, and its click group once per live version.
     let designed = contents.iter().any(|c| matches!(c, CellContent::Designed { next: false, .. }));
     let live_picture = designed.then(|| screen.live_pictures.get(app, live.version));
@@ -126,16 +129,26 @@ fn read(app: &App, live: LiveUpdate, screen: &StageScreen) -> Shown {
     Shown { live, layout, slides, timers, next_picture, live_picture, group }
 }
 
-/// N10: the next slide's picture, drawn again only when the live view changes. Off the UI thread.
+/// The next-slide picture's size.
+const NEXT: (u32, u32) = (640, 360);
+
+/// N10: the next slide's picture. Off the UI thread. What Next shows can change with the data alone (an item put
+/// after the live one, the next slide's words or theme edited), not only with the live view, so the picture is
+/// kept by what it draws (`ThumbKey`); that is only worked out again when the live version or the data moved.
 #[derive(Default)]
-struct NextPictures { last: Mutex<Option<(u64, super::thumbs::Pixels)>>, renderer: super::thumbs::TextRenderer }
+struct NextPictures { last: Mutex<Option<((u64, u64), Option<super::thumbs::ThumbKey>, super::thumbs::Pixels)>>, renderer: super::thumbs::TextRenderer }
 
 impl NextPictures {
-    fn get(&self, app: &App, version: u64) -> super::thumbs::Pixels {
+    /// `at`: the live version and `StageScreen::data_gen`.
+    fn get(&self, app: &App, at: (u64, u64)) -> super::thumbs::Pixels {
         let mut last = self.last.lock().unwrap();
-        if let Some((v, px)) = last.as_ref() && *v == version { return px.clone() }
-        let px = super::thumbs::next_slide(app, (640, 360), &self.renderer);
-        *last = Some((version, px.clone()));
+        if let Some((seen, _, px)) = last.as_ref() && *seen == at { return px.clone() }
+        let job = super::thumbs::next_slide_job(app, NEXT);
+        let key = job.as_ref().map(|(k, _)| k.clone());
+        // Something changed, but not the next slide (None, the end of the service, is kept too).
+        if let Some((seen, have, px)) = last.as_mut() && *have == key { *seen = at; return px.clone() }
+        let px = super::thumbs::draw_job(job.as_ref().map(|(_, j)| j), NEXT, &self.renderer, &app.store);
+        *last = Some((at, key, px.clone()));
         px
     }
 }
@@ -179,12 +192,30 @@ impl SlidePictures {
 
 /// The window's own state: the last thing drawn (redrawn by the clock and on resize) and fitted sizes.
 #[derive(Default)]
-struct StageScreen { last: Mutex<Option<Shown>>, fits: Mutex<HashMap<FitKey, f32>>, state: Mutex<StageState>, pictures: NextPictures,
+struct StageScreen { last: Mutex<Option<Arc<Shown>>>,
+    /// Counts data changes (`follow`): with the live version, it says when what is kept from the data is out of date.
+    data_gen: AtomicU64,
+    /// The live item's slides, copied once per live version and data change (`read`).
+    slides: Mutex<Option<((u64, u64), Arc<[Slide]>)>>,
+    /// What Classic's words were last fitted for (`show_classic`); `None` after the boxes were drawn.
+    fitted: Mutex<Option<ClassicFit>>,
+    fits: Mutex<HashMap<FitKey, f32>>, state: Mutex<StageState>, pictures: NextPictures,
     /// Text measured for chord sheets: (text, weight) → width and height at `MEASURE_AT` pixels.
     measures: Mutex<HashMap<(String, i32), (f32, f32)>>,
     slide_pictures: SlidePictures, live_pictures: LivePictures,
     /// The live version whose click group was last made, so each plays once.
     group_made: Mutex<Option<u64>> }
+
+impl StageScreen {
+    /// The live item's slides; `at` as for `NextPictures::get`.
+    fn slides(&self, app: &App, at: (u64, u64)) -> Arc<[Slide]> {
+        let mut kept = self.slides.lock().unwrap();
+        if let Some((seen, slides)) = kept.as_ref() && *seen == at { return slides.clone() }
+        let slides: Arc<[Slide]> = app.live().item.as_ref().map(|i| Arc::from(i.slides.as_slice())).unwrap_or_default();
+        *kept = Some((at, slides.clone()));
+        slides
+    }
+}
 
 /// The stage's click-group player (UI thread only): the shared frame timer, the window's sprites and the live
 /// version it plays.
@@ -250,15 +281,21 @@ fn show(ui: &StageWindow, screen: &StageScreen, shown: Shown) {
     // Classic's plain text screen can't show a PowerPoint/PDF slide: it switches to its boxes for those.
     let cells = shown.layout.id != presets::CLASSIC || picture_slide(&shown.live);
     ui.set_use_cells(cells);
-    if cells { draw_cells(ui, screen, &shown) } else { show_classic(ui, &shown.live, &classic_timer(screen, &shown.timers)) }
+    if cells {
+        draw_cells(ui, screen, &shown);
+        *screen.fitted.lock().unwrap() = None;
+    } else {
+        show_classic(ui, &shown.live, &classic_timer(screen, &shown.timers), &screen.fitted)
+    }
     play_group(ui, screen, &shown);
-    *screen.last.lock().unwrap() = Some(shown);
+    *screen.last.lock().unwrap() = Some(Arc::new(shown));
 }
 
 /// The live slide is a picture (PowerPoint, PDF, Keynote) or a designed slide: the stage shows the slide itself.
 fn picture_slide(v: &LiveView) -> bool { matches!(v.slide.as_ref().map(|s| &s.content), Some(SlideContent::Image { .. } | SlideContent::Design { .. })) }
 
 fn redraw(ui: &StageWindow, screen: &StageScreen) {
+    // Shared, not copied, and the lock is let go before drawing (drawing can come back here through `refit`).
     let last = screen.last.lock().unwrap().clone();
     if let Some(shown) = last { if ui.get_use_cells() { draw_cells(ui, screen, &shown) } else { fit(ui) } }
 }
@@ -270,10 +307,22 @@ fn classic_timer(screen: &StageScreen, timers: &TimersView) -> String {
     state.current(timers).map(|t| format!("{} {}", t.name, crate::timers::text(t.value_ms))).unwrap_or_default()
 }
 
-fn show_classic(ui: &StageWindow, view: &LiveView, timer: &str) {
+/// What Classic's fit depends on: its words (of the timer line only whether it shows: it is one line whatever the
+/// time), whether the follow line shows, and the window's size. The current slide's box gets the room the other
+/// lines leave, so all of them count.
+#[derive(Clone, Debug, PartialEq)]
+struct ClassicFit { text: StageText, follow: bool, size: (f32, f32) }
+
+fn show_classic(ui: &StageWindow, view: &LiveView, timer: &str, fitted: &Mutex<Option<ClassicFit>>) {
     let mut t = stage_text(view);
     // A playing video or audio countdown keeps the line.
     if t.timer.is_empty() { t.timer = timer.to_string() }
+    let follow = crate::stage::view::follow_line(view).unwrap_or_default();
+    let key = ClassicFit {
+        text: StageText { timer: if t.timer.is_empty() { String::new() } else { "-".into() }, ..t.clone() },
+        follow: !follow.is_empty(),
+        size: (ui.get_window_width(), ui.get_window_height()),
+    };
     ui.set_item_title(t.title.into());
     ui.set_now(t.now.into());
     ui.set_now_dim(t.now_dim);
@@ -282,8 +331,11 @@ fn show_classic(ui: &StageWindow, view: &LiveView, timer: &str) {
     ui.set_next(t.next.into());
     ui.set_timer(t.timer.into());
     ui.set_message(t.message.into());
-    ui.set_follow(crate::stage::view::follow_line(view).unwrap_or_default().into());
-    fit(ui);
+    ui.set_follow(follow.into());
+    // A timer or a video's time left changes every second; fitting the words again for it would lay out the text
+    // some 30 times on the UI thread the audience screen draws on, for nothing.
+    let mut fitted = fitted.lock().unwrap();
+    if fitted.as_ref() != Some(&key) { fit(ui); *fitted = Some(key) }
 }
 
 fn color(c: &str) -> slint::Color { let [r, g, b, a] = crate::render::parse_color(c); slint::Color::from_argb_u8(a, r, g, b) }
@@ -571,6 +623,8 @@ fn follow(app: Arc<App>, mut rx: tokio::sync::broadcast::Receiver<Update>, ui: s
     let latest: Arc<Mutex<Option<Shown>>> = Arc::default();
     let panel = panel_thread(app.clone(), ui.clone(), closed.clone());
     let _ = panel.send(());
+    // The newest live view this thread read, for a new timer readout (`latest` is empty once the window drew it).
+    let mut last_live: Option<LiveUpdate> = None;
     let _ = std::thread::Builder::new().name("stage-updates".into()).spawn(move || loop {
         let update = match rx.blocking_recv() {
             Ok(Update::Drawing(_)) => { let _ = panel.send(()); continue }
@@ -580,6 +634,8 @@ fn follow(app: Arc<App>, mut rx: tokio::sync::broadcast::Receiver<Update>, ui: s
             // Settings may have a new stage layout.
             Ok(Update::Data) | Err(RecvError::Lagged(_)) => {
                 let _ = panel.send(());
+                // What Next shows and the live item's slides may have changed without a new live version.
+                screen.data_gen.fetch_add(1, Ordering::AcqRel);
                 // The screen's fix or test pattern may have changed (N20).
                 let (f, t) = fix_of(&app, &role);
                 let fix_changed = std::mem::replace(&mut *fix.lock().unwrap(), f) != f;
@@ -590,10 +646,7 @@ fn follow(app: Arc<App>, mut rx: tokio::sync::broadcast::Receiver<Update>, ui: s
                 LiveUpdate::new(app.live_view())
             }
             // A new timer readout: the same live view with the new times.
-            Ok(Update::Timers(_)) => match latest.lock().unwrap().as_ref().map(|s| s.live.clone()) {
-                Some(live) => live,
-                None => LiveUpdate::new(app.live_view()),
-            },
+            Ok(Update::Timers(_)) => last_live.clone().unwrap_or_else(|| LiveUpdate::new(app.live_view())),
             Ok(_) => continue,
             Err(RecvError::Closed) => {
                 let _ = ui.upgrade_in_event_loop(|ui| ui.set_connected(false));
@@ -601,6 +654,7 @@ fn follow(app: Arc<App>, mut rx: tokio::sync::broadcast::Receiver<Update>, ui: s
             }
         };
         if closed.load(Ordering::Relaxed) { return; }
+        last_live = Some(update.clone());
         let shown = read(&app, update, &screen);
         if latest.lock().unwrap().replace(shown).is_some() { continue; } // already queued: it will draw this one
         let (latest, screen) = (latest.clone(), screen.clone());
@@ -931,7 +985,7 @@ mod tests {
         slide.chords = Some(chords.into());
         slide.content = SlideContent::Text { text: crate::slides::strip_chords(chords).unwrap(), footer: None, reference: None, size: 0, parallel: None };
         let screen = StageScreen::default();
-        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(crate::stage::presets::BAND).unwrap().clone(), slides: vec![], timers: Default::default(), next_picture: None, live_picture: None, group: None });
+        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(crate::stage::presets::BAND).unwrap().clone(), slides: Arc::default(), timers: Default::default(), next_picture: None, live_picture: None, group: None });
         let cells = stage.ui.get_cells().iter().collect();
         (stage, cells)
     }
@@ -999,7 +1053,7 @@ mod tests {
         let long = "Amazing grace how sweet the sound that saved a wretch like me, I once was lost but now am found, was blind but now I see. ".repeat(3);
         v.slide.as_mut().unwrap().content = SlideContent::Text { text: long.clone(), footer: None, reference: None, size: 0, parallel: None };
         let screen = StageScreen::default();
-        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(crate::stage::presets::BAND).unwrap().clone(), slides: vec![], timers: Default::default(), next_picture: None, live_picture: None, group: None });
+        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(crate::stage::presets::BAND).unwrap().clone(), slides: Arc::default(), timers: Default::default(), next_picture: None, live_picture: None, group: None });
         let cell = stage.ui.get_cells().iter().find(|c| c.text == long.as_str()).unwrap();
         assert!(cell.size < 10.0, "long words get smaller: {}", cell.size);
         stage.ui.hide().unwrap();
@@ -1019,7 +1073,7 @@ mod tests {
         let mut v = app.live_view();
         v.slide.as_mut().unwrap().notes = notes.into();
         let screen = StageScreen::default();
-        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(layout).unwrap().clone(), slides: vec![], timers: Default::default(),
+        show(&stage.ui, &screen, Shown { live: LiveUpdate::new(v), layout: crate::stage::presets::by_id(layout).unwrap().clone(), slides: Arc::default(), timers: Default::default(),
             next_picture: None, live_picture: None, group: None });
         stage
     }
@@ -1092,6 +1146,42 @@ mod tests {
         let size = cells[1].picture.size();
         assert_eq!((size.width, size.height), (640, 360));
         stage.ui.hide().unwrap();
+    }
+
+    #[test]
+    fn the_next_slide_picture_follows_an_edit_that_keeps_the_live_version() {
+        use crate::stage::{ElementKind, StageElement, PctRect};
+        let ours = crate::stage::StageLayout {
+            id: Uuid::new_v4(), name: "Ours".into(), background: "#000000".into(), font: String::new(),
+            elements: vec![crate::lenient::Lenient::Known(StageElement {
+                id: Uuid::new_v4(), kind: ElementKind::NextPicture, rect: PctRect::new(0.0, 0.0, 40.0, 40.0), style: Default::default(), locked: false, hidden: false,
+            })],
+        };
+        // Nothing live yet: Next would show the first item, read from the data.
+        let app = test_app();
+        {
+            let mut data = app.data();
+            data.settings.stage.layout = ours.id;
+            data.stage_layouts.push(ours);
+            let item = ServiceItem { id: Uuid::new_v4(), kind: ItemKind::Text { title: "Welcome".into(), body: "Grace".into(), layout: Default::default() }, background: None, notes: String::new(), theme: None };
+            data.services[0].items.push(item);
+        }
+        let screen = StageScreen::default();
+        assert!(read(&app, LiveUpdate::new(app.live_view()), &screen).next_picture.is_some(), "a next picture box");
+        let drawn = || screen.pictures.last.lock().unwrap().as_ref().map(|(_, key, _)| key.clone()).expect("drawn");
+        let first = drawn();
+        assert!(first.is_some(), "the first item's slide, not the end of the service");
+        let version = app.live_view().version;
+        {
+            let mut data = app.data();
+            if let ItemKind::Text { body, .. } = &mut data.services[0].items[0].kind { *body = "Please stand for the reading of the word".into() }
+        }
+        // The data changed (as `follow` counts it); the live version did not.
+        screen.data_gen.fetch_add(1, Ordering::AcqRel);
+        let live = LiveUpdate::new(app.live_view());
+        assert_eq!(live.version, version);
+        assert!(read(&app, live, &screen).next_picture.is_some());
+        assert_ne!(drawn(), first, "the edited next slide is drawn, not the old one");
     }
 
     #[test]

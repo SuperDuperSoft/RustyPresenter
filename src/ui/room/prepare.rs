@@ -162,7 +162,7 @@ pub(super) fn prepare(work: &Work, job: &Job, send: impl Fn(Msg)) {
                 let layers = {
                     let mut fonts = work.fonts.lock().unwrap();
                     let fonts = fonts.get_or_insert_with(Fonts::new);
-                    let mut picture = |a: &str| decode(&work.app.store.asset_path(a)).ok();
+                    let mut picture = once_per_name(|a: &str| decode(&work.app.store.asset_path(a)).ok());
                     crate::render::design::render_layers(fonts, &play, &job.theme.font, job.canvas, &mut picture)
                 };
                 Ok(Made::Anim(Px::Premul(r.rgba_premul.buffer()), super::anim::Layers { canvas: job.canvas, layers }))
@@ -241,8 +241,20 @@ static PLAY_FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
 pub fn play_layers(play: &crate::design::Play, theme_font: &str, canvas: (u32, u32), assets: &Path) -> Vec<crate::render::design::AnimLayer> {
     let mut fonts = PLAY_FONTS.lock().unwrap_or_else(|e| e.into_inner());
     let fonts = fonts.get_or_insert_with(Fonts::new);
-    let mut picture = |a: &str| decode(&assets.join(a)).ok();
+    let mut picture = once_per_name(|a: &str| decode(&assets.join(a)).ok());
     crate::render::design::render_layers(fonts, play, theme_font, canvas, &mut picture)
+}
+
+/// Wraps a picture reader so each name is read from disk once per click group, not once per layer; later layers get
+/// a copy of the first read (a missing picture stays missing).
+fn once_per_name(mut read: impl FnMut(&str) -> Option<image::RgbaImage>) -> impl FnMut(&str) -> Option<image::RgbaImage> {
+    let mut seen: std::collections::HashMap<String, Option<image::RgbaImage>> = std::collections::HashMap::new();
+    move |a: &str| {
+        if let Some(p) = seen.get(a) { return p.clone() }
+        let p = read(a);
+        seen.insert(a.to_owned(), p.clone());
+        p
+    }
 }
 
 fn decode(path: &Path) -> Result<image::RgbaImage, String> {
@@ -296,5 +308,17 @@ mod tests {
         assert_eq!(texts(&live), ["one"], "a picture slide is not drawn ahead");
         at(&mut live, 3);
         assert_eq!(texts(&live), Vec::<String>::new(), "after the last: nothing; before it: a picture");
+    }
+
+    #[test]
+    fn a_click_groups_pictures_are_read_once_each() {
+        let mut reads = Vec::new();
+        {
+            let mut picture = once_per_name(|a: &str| { reads.push(a.to_owned()); (a != "gone.png").then(|| image::RgbaImage::new(2, 1)) });
+            for a in ["p.png", "p.png", "gone.png", "q.png", "gone.png", "p.png"] {
+                assert_eq!(picture(a).is_some(), a != "gone.png", "{a}");
+            }
+        }
+        assert_eq!(reads, ["p.png", "gone.png", "q.png"]);
     }
 }

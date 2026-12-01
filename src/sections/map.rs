@@ -23,9 +23,9 @@ pub fn map_position(old: &[Slide], old_index: usize, new: &[Slide]) -> Mapped {
         };
     };
     let (ao, bo) = (occurrences(old), occurrences(new));
-    let page = usize::from(r.page);
-    let at = |q: &Occurrence, exact_ok: bool| {
-        if page < q.slides && exact_ok { Mapped::Exact(q.first_slide + page) } else { Mapped::Moved(q.first_slide + page.min(q.slides - 1)) }
+    let at = |q: &Occurrence, exact_ok: bool| match page_in(new, q, r.page) {
+        (i, true) if exact_ok => Mapped::Exact(i),
+        (i, _) => Mapped::Moved(i),
     };
     let Some(p) = ao.iter().position(|o| o.occurrence == r.occurrence) else { return Mapped::Lost };
     let a: Vec<String> = ao.iter().map(|o| o.label.trim().to_lowercase()).collect();
@@ -53,8 +53,18 @@ pub fn map_moved(old: &[Slide], old_index: usize, new: &[Slide], moved: &[Option
     let Some(r) = old.get(old_index).and_then(|s| s.section.as_ref()) else { return map_position(old, old_index, new) };
     let Some(Some(to)) = moved.get(usize::from(r.occurrence)) else { return Mapped::Lost };
     let Some(q) = occurrences(new).into_iter().find(|o| usize::from(o.occurrence) == *to) else { return Mapped::Lost };
-    let page = usize::from(r.page);
-    if page < q.slides { Mapped::Exact(q.first_slide + page) } else { Mapped::Moved(q.first_slide + q.slides - 1) }
+    match page_in(new, &q, r.page) { (i, true) => Mapped::Exact(i), (i, false) => Mapped::Moved(i) }
+}
+
+/// The slide of occurrence `q` in `slides` that shows written page `page`, and whether it is that very page.
+/// Found by the page each slide carries, not by counting: a page of nothing but band directions makes no slide
+/// but keeps its number, so the slides after it are not at `first_slide + page`. When the page is gone, the last
+/// slide before it (or the occurrence's first slide).
+fn page_in(slides: &[Slide], q: &Occurrence, page: u16) -> (usize, bool) {
+    let range = q.first_slide..q.first_slide + q.slides;
+    let page_of = |i: usize| slides.get(i).and_then(|s| s.section.as_ref()).map(|r| r.page);
+    if let Some(i) = range.clone().find(|&i| page_of(i) == Some(page)) { return (i, true) }
+    (range.rev().find(|&i| page_of(i).is_some_and(|p| p < page)).unwrap_or(q.first_slide), false)
 }
 
 /// LCS pairing walked from the front, preferring the earliest matches.
@@ -177,5 +187,28 @@ mod tests {
         let old = kit::song("Verse 1\na\nb\nc\n\nd", &[], 2);
         let new = kit::song("Verse 1\na\nb\nC\n\nd", &[], 2);
         assert_eq!(map_position(&old, 2, &new), Mapped::Exact(2));
+    }
+
+    // A page of nothing but band directions makes no slide but keeps its page number: the slides after it must
+    // still map to themselves, not one slide on.
+    const HIDDEN: &str = "Verse 1\n(Instrumental)\n\na\n\nb\nChorus\nc";
+
+    #[test]
+    fn map_exact_past_a_hidden_directions_page() {
+        let old = kit::song(HIDDEN, &[], 1);
+        let new = kit::song(&HIDDEN.replace("\nc", "\nC"), &[], 1);
+        assert_eq!(old.len(), 3);
+        assert_eq!(map_position(&old, 0, &new), Mapped::Exact(0));
+        assert_eq!(map_position(&old, 1, &new), Mapped::Exact(1));
+        assert_eq!(map_position(&old, 2, &new), Mapped::Exact(2));
+    }
+
+    #[test]
+    fn map_moved_past_a_hidden_directions_page() {
+        let old = kit::song(HIDDEN, &[], 1);
+        let new = kit::song(&HIDDEN.replace("\nc", "\nC"), &[], 1);
+        let same = [Some(0), Some(1)];
+        assert_eq!(map_moved(&old, 0, &new, &same), Mapped::Exact(0));
+        assert_eq!(map_moved(&old, 1, &new, &same), Mapped::Exact(1));
     }
 }

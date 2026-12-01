@@ -437,6 +437,9 @@ impl Design {
                 for a in d.anims.iter_mut().filter(|a| a.obj == o.id && a.para == Some(*r)) { a.obj = id; a.para = None }
             }
         }
+        // A paragraph step left now names no text box on the slide (bad or old data): it plays on the whole
+        // object, or on nothing. Clearing it means play and at_step never split again, so they cannot loop.
+        for a in &mut d.anims { a.para = None }
         d.objects = objects;
         d
     }
@@ -476,6 +479,9 @@ impl Design {
         let ids: Vec<Uuid> = self.objects.iter().map(|o| o.id).collect();
         self.anims.retain(|a| ids.contains(&a.obj));
         self.anims.truncate(MAX_ANIMS);
+        // Only a text box has paragraphs; a paragraph step on anything else becomes a whole-object step.
+        let texts: Vec<Uuid> = self.objects.iter().filter(|o| matches!(o.kind, super::ObjKind::Text { .. })).map(|o| o.id).collect();
+        for a in &mut self.anims { if a.para.is_some() && !texts.contains(&a.obj) { a.para = None } }
         for a in &mut self.anims {
             a.delay_ms = a.delay_ms.min(ANIM_MAX_MS);
             a.dur_ms = a.dur_ms.min(ANIM_MAX_MS);

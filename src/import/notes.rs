@@ -10,6 +10,9 @@ use std::path::Path;
 
 /// All parts together inflate at most this much (zip-bomb guard).
 const BUDGET: u64 = 4 * MAX_PART;
+/// The deepest XML read. Real files nest a few dozen levels. The readers walk the tree by calling themselves once per
+/// level, so a crafted file nested many thousands deep would overflow the stack, and that closes the app at once.
+const MAX_DEPTH: usize = 512;
 /// The notes slide's placeholders that are not the notes.
 const NOT_NOTES: &[&str] = &["sldImg", "sldNum", "hdr", "ftr", "dt"];
 
@@ -95,6 +98,26 @@ impl<R: Read + Seek> Package<R> {
             .filter_map(|n| Some((attr(&n, "Id")?.to_string(), (attr(&n, "Type").unwrap_or("").to_string(), resolve(base, attr(&n, "Target")?)))))
             .collect()
     }
+}
+
+/// `Document::parse`, refusing a document nested deeper than `MAX_DEPTH` (callers treat it as unreadable XML). Use
+/// it for every part that a reader walks by calling itself.
+pub(super) fn parse_xml(xml: &str) -> Option<Document<'_>> {
+    let doc = Document::parse(xml).ok()?;
+    // Each node's depth by node id, counted without calling anything per level: a parent comes before its children.
+    let mut depth: Vec<u32> = Vec::new();
+    for n in doc.descendants() {
+        let d = n.parent().map_or(0, |p| depth.get(p.id().get_usize()).copied().unwrap_or(0) + 1);
+        if d as usize > MAX_DEPTH {
+            return None;
+        }
+        let i = n.id().get_usize();
+        if depth.len() <= i {
+            depth.resize(i + 1, 0);
+        }
+        depth[i] = d;
+    }
+    Some(doc)
 }
 
 /// A relationship target as a part name: absolute (`/ppt/…`) or relative to `base`, with `..` worked out.
@@ -217,7 +240,7 @@ fn drawing_text(tx: Node) -> String {
 pub fn odp<R: Read + Seek>(r: R) -> Option<Vec<String>> {
     let mut p = Package::open(r)?;
     let xml = p.part("content.xml")?;
-    let doc = Document::parse(&xml).ok()?;
+    let doc = parse_xml(&xml)?;
     let out = odp_pages(&doc)
         .into_iter()
         .map(|page| page.children().find(|n| is(n, "notes")).map(|n| odp_notes(n)).unwrap_or_default())

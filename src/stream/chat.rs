@@ -82,7 +82,8 @@ pub async fn next(client: &reqwest::Client, ends: &Ends, ids: &Ids, live: &Live,
 }
 
 async fn get(r: reqwest::RequestBuilder) -> Result<Value, String> {
-    let r = r.send().await.map_err(|e| e.to_string())?;
+    // Without the address: Facebook's carries the Page's token, and this text goes to the log.
+    let r = r.send().await.map_err(|e| e.without_url().to_string())?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or_default();
     if status.is_success() { Ok(v) } else { Err(v.pointer("/error/message").and_then(Value::as_str).map_or_else(|| status.to_string(), str::to_string)) }

@@ -177,7 +177,8 @@ impl Layouts {
 pub fn apply(theme: &Theme, kind: LayoutKind) -> Theme {
     let l = theme.layouts.get(kind);
     let mut t = Theme { layouts: Layouts::default(), ..theme.clone() };
-    let pct = |n: u32| (n * u32::from(l.size) / 100).clamp(24, 200);
+    // Saturating: a huge stored size must not overflow (a panic in debug, a wrap in release).
+    let pct = |n: u32| (n.saturating_mul(u32::from(l.size)) / 100).clamp(24, 200);
     if l.size > 0 {
         t.size = pct(t.size);
         t.scripture_size = pct(t.scripture_size);
@@ -332,6 +333,15 @@ mod tests {
         let json = serde_json::to_value(&ls).unwrap();
         assert_eq!(json, serde_json::json!({ "title": { "size": 150, "position": "center", "align": "center", "weight": 700 } }));
         assert_eq!(serde_json::from_value::<Layouts>(json).unwrap(), ls);
+    }
+
+    #[test]
+    fn apply_does_not_overflow_on_huge_sizes() {
+        let mut ls = Layouts::default();
+        ls.set(LayoutKind::Title, Layout { size: u16::MAX, ..default_layout(LayoutKind::Title) });
+        let t = Theme { size: u32::MAX, scripture_size: u32::MAX, layouts: ls, ..Theme::default() };
+        let out = apply(&t, LayoutKind::Title);
+        assert_eq!((out.size, out.scripture_size), (200, 200));
     }
 
     #[test]

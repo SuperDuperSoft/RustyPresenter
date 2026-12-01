@@ -62,7 +62,11 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
         "bible/import-remove" => {
             let T { translation } = parse(body)?;
             // A Bible added from YouVersion's catalog has no file: it only leaves the list.
-            if translation.starts_with("yv:") { tryr!(bible::online::remove(&app.store.root, &translation).map_err(|e| e.to_string())); }
+            // Its saved passages and pins go with it.
+            if translation.starts_with("yv:") {
+                tryr!(bible::online::remove(&app.store.root, &translation).map_err(|e| e.to_string()));
+                bible::sources::forget_cache(&app.store.root, &translation);
+            }
             else { tryr!(bible::import::remove(&app.store.root, &translation).map_err(|e| e.to_string())); }
             app.refresh_bible_credits();
             app.broadcast_data();

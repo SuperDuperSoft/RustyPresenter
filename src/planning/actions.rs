@@ -54,6 +54,9 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
                 let src = d.services.iter().find(|s| s.id == id).ok_or(tr::no_service_to_copy())?;
                 let date = date.unwrap_or_else(|| super::next_week_date(src.date, today));
                 let new = super::copy_week(src, date, blanks, order);
+                // The start time, auto-advance and slide actions are kept by id, so they follow the new ids.
+                let parts = super::carried(&src.items, &new.items);
+                super::carry_automation(&mut d.automation, id, new.id, &parts);
                 Ok(add_service(d, new))
             }).map_err(bad)
         }
@@ -68,6 +71,8 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
                 let date = date.unwrap_or_else(|| super::default_date(t.day, today));
                 let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("{} {}", t.name, super::format_date(date, order)));
                 let new = super::service_from_template(t, name.trim(), date);
+                let parts = super::carried(&t.items, &new.items);
+                super::carry_automation(&mut d.automation, template, new.id, &parts);
                 Ok(add_service(d, new))
             }).map_err(bad)
         }
@@ -101,7 +106,18 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
             if t.items.is_empty() { return Err(ActionError::bad(tr::template_needs_parts())) }
             if t.id.is_nil() { t.id = Uuid::new_v4() }
             let id = t.id;
-            app.edit(|d| { match d.templates.iter_mut().find(|x| x.id == id) { Some(x) => *x = t, None => d.templates.push(t) } Ok(json!({ "id": id })) }).map_err(bad)
+            app.edit(|d| {
+                match d.templates.iter_mut().find(|x| x.id == id) {
+                    Some(x) => {
+                        // Parts taken out of the template take their kept settings with them.
+                        let gone: Vec<Uuid> = x.items.iter().map(|i| i.id).filter(|old| !t.items.iter().any(|i| i.id == *old)).collect();
+                        *x = t;
+                        super::forget_automation(&mut d.automation, None, gone);
+                    }
+                    None => d.templates.push(t),
+                }
+                Ok(json!({ "id": id }))
+            }).map_err(bad)
         }
         // Save as template: songs and Bible readings become blanks (spec §5.3, decision 7).
         "template/from-service" => {
@@ -112,6 +128,9 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
                 let s = d.services.iter().find(|s| s.id == service).ok_or(tr::service_gone())?;
                 if s.items.is_empty() { return Err(tr::template_needs_parts().into()) }
                 let t = super::template_from_service(s, &name);
+                // Kept under the template's ids (the start time under the template's own), for its new services.
+                let parts = super::carried(&s.items, &t.items);
+                super::carry_automation(&mut d.automation, service, t.id, &parts);
                 let v = json!({ "id": t.id, "name": t.name });
                 d.templates.push(t);
                 Ok(v)
@@ -131,22 +150,29 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
         "template/delete" => {
             #[derive(Deserialize)] struct I { id: Uuid }
             let I { id } = parse(body)?;
-            app.edit(|d| { d.templates.retain(|t| t.id != id); Ok(json!({})) }).map_err(bad)
+            app.edit(|d| {
+                let parts: Vec<Uuid> = d.templates.iter().filter(|t| t.id == id).flat_map(|t| t.items.iter().map(|i| i.id)).collect();
+                d.templates.retain(|t| t.id != id);
+                super::forget_automation(&mut d.automation, Some(id), parts);
+                Ok(json!({}))
+            }).map_err(bad)
         }
         "print/write" => {
             #[derive(Deserialize)]
             struct P { service: Uuid, #[serde(flatten)] options: PrintSettings, path: Option<PathBuf> }
             let P { service, options, path } = parse(body)?;
-            let (html, stem) = {
-                let mut d = app.data();
-                d.settings.print = options.clone();
+            let (html, stem, changed) = {
+                let d = app.data();
                 let s = d.services.iter().find(|s| s.id == service).ok_or_else(|| ActionError::bad(tr::service_gone()))?;
                 let html = crate::print::html(&d, s, &options, today());
                 let stem = crate::print::file_stem(&s.name, options.what);
-                app.save(&d).map_err(bad)?;
-                (html, stem)
+                (html, stem, d.settings.print != options)
             };
-            app.broadcast_data();
+            // The choices are remembered for next time once the lock is let go, so a slide change never waits for the
+            // disk. A save that fails (a library from a newer version, a disk error) does not stop the print.
+            if changed && let Err(e) = app.edit_untracked(|d| { d.settings.print = options; Ok(()) }) {
+                eprintln!("Could not remember the print choices: {e}");
+            }
             let root = app.store.root.clone();
             let r = tokio::task::spawn_blocking(move || match path {
                 Some(p) => crate::report_page::write_to(&p, &html).map(|()| (p, true)),

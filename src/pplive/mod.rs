@@ -120,6 +120,16 @@ impl Driver {
     /// A show is running for this item (black or not).
     pub fn is_open_for(&self, item_id: Uuid) -> bool { self.open.as_ref().is_some_and(|o| o.item_id == item_id) }
 
+    /// Whether `apply(want)` would start or end a show, which can take PowerPoint a minute or more.
+    pub fn may_open_or_close(&self, want: Option<&Want>) -> bool {
+        match (&self.open, want) {
+            (Some(o), Some(w)) => o.item_id != w.item_id || o.file != w.file,
+            (Some(_), None) => true,
+            (None, Some(w)) => !w.black && self.stopped != Some(w.item_id),
+            (None, None) => false,
+        }
+    }
+
     /// The operator asked for one of this item's slides: a stopped show may start again.
     pub fn retry(&mut self, item_id: Uuid) { if self.stopped == Some(item_id) { self.stopped = None } }
 

@@ -74,16 +74,20 @@ pub fn save(root: &Path, r: &Remembered) {
 /// Where the window goes: its remembered place when that monitor is still connected (kept wholly on it), else the
 /// main monitor (or the first), a little in from its corner, no bigger than it. `None` with nothing to go on.
 pub fn place(r: &Remembered, monitors: &[MonitorId], main: Option<&MonitorId>) -> Option<((i32, i32), (u32, u32))> {
+    // At least 400 x 300, but never bigger than the monitor; and never a backwards range for `clamp`, which
+    // panics (a monitor smaller than 400 x 300).
     let fit = |m: &MonitorId, (x, y): (i32, i32), (w, h): (u32, u32)| {
-        let (w, h) = (w.min(m.size.0).max(400), h.min(m.size.1).max(300));
-        let x = x.clamp(m.position.0, m.position.0 + m.size.0 as i32 - w as i32);
-        let y = y.clamp(m.position.1, m.position.1 + m.size.1 as i32 - h as i32);
+        let (w, h) = (w.max(400).min(m.size.0), h.max(300).min(m.size.1));
+        let x = x.clamp(m.position.0, (m.position.0 + m.size.0 as i32 - w as i32).max(m.position.0));
+        let y = y.clamp(m.position.1, (m.position.1 + m.size.1 as i32 - h as i32).max(m.position.1));
         ((x, y), (w, h))
     };
-    if r.width > 0 && let Some(m) = monitors.iter().find(|m| m.matches_saved(&r.monitor)) {
+    // A monitor reported as 0 wide or 0 high (no current mode, some remote displays) is no place for a window.
+    let usable = |m: &&MonitorId| m.size.0 > 0 && m.size.1 > 0;
+    if r.width > 0 && let Some(m) = monitors.iter().filter(usable).find(|m| m.matches_saved(&r.monitor)) {
         return Some(fit(m, (r.x, r.y), (r.width, r.height)));
     }
-    let m = main.or(monitors.first())?;
+    let m = main.filter(usable).or_else(|| monitors.iter().find(usable))?;
     let (w, h) = if r.width > 0 { (r.width, r.height) } else { (m.size.0 * 7 / 10, m.size.1 * 8 / 10) };
     Some(fit(m, (m.position.0 + 60, m.position.1 + 60), (w, h)))
 }
@@ -159,6 +163,20 @@ mod tests {
         // Never placed: most of the main monitor.
         assert_eq!(place(&Remembered::default(), &[left.clone(), right.clone()], Some(&right)), Some(((1980, 60), (1344, 864))));
         assert_eq!(place(&Remembered::default(), &[], None), None);
+    }
+
+    #[test]
+    fn a_tiny_or_empty_monitor_does_not_panic() {
+        let tiny = MonitorId { name: "T".into(), size: (320, 240), position: (100, 50) };
+        let was = Remembered { x: 0, y: 0, width: 1000, height: 700, monitor: tiny.key(), ..Default::default() };
+        assert_eq!(place(&was, std::slice::from_ref(&tiny), Some(&tiny)), Some(((100, 50), (320, 240))), "kept on it, no bigger");
+        assert_eq!(place(&Remembered::default(), std::slice::from_ref(&tiny), None), Some(((100, 50), (320, 240))));
+        // A 0 x 0 monitor is skipped, as the saved one and as the main one.
+        let none = MonitorId { name: "Z".into(), size: (0, 0), position: (0, 0) };
+        let on_none = Remembered { monitor: none.key(), ..was.clone() };
+        assert_eq!(place(&on_none, std::slice::from_ref(&none), Some(&none)), None);
+        let left = m("A", 0, 1920);
+        assert_eq!(place(&on_none, &[none.clone(), left.clone()], Some(&none)), Some(((60, 60), (1000, 700))));
     }
 
     #[test]

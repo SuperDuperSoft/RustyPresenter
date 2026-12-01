@@ -111,6 +111,8 @@ fn main() {
     rt.spawn(startup::save_playing(app.clone()));
     rt.spawn(startup::watch_sound(app.clone()));
     rt.spawn(rustypresenter::automation::task::ticker(app.clone()));
+    // A data.json save that failed (the file held for a moment) is tried again a few seconds later.
+    rt.spawn(app.clone().keep_saving());
     // 1.3: songs set to follow the singers start listening now (FFmpeg lists the inputs: off the main thread).
     { let app = app.clone(); let _ = std::thread::Builder::new().name("follow-start".into()).spawn(move || app.start_follow_if_wanted()); }
     rt.spawn(rustypresenter::import::init(&app));
@@ -120,6 +122,7 @@ fn main() {
     { let app = app.clone(); rt.spawn(async move { app.fetch_online_text().await }); }
     if headless_mode() {
         run_headless(&app, &rt);
+        app.save_if_unsaved();
         forget_live_state(&app, &root);
         rt.shutdown_timeout(std::time::Duration::from_secs(2));
         return;
@@ -189,11 +192,21 @@ fn main() {
     // The room and stage windows come and go; closing the operator (or Ctrl+C) quits.
     let result = slint::run_event_loop_until_quit();
     OPERATOR.with(|o| o.borrow_mut().take());
-    // Closed as it should be: a recording under way then is no recording the app stopped in the middle of.
-    rustypresenter::record::unfinished::clear(&app.store.root);
+    // Closed as it should be: a recording under way then was stopped and finished as the operator went. If the
+    // finish took longer than the wait at close, its part is still there: the note stays (as no livestream, so
+    // nobody is asked to go live again) and the next start finishes the part and says so.
+    {
+        use rustypresenter::record::unfinished;
+        if let Some(mut note) = unfinished::take(&app.store.root) && note.file.exists() {
+            note.live = false;
+            unfinished::mark(&app.store.root, &note);
+        }
+    }
     native.shutdown();
     if let Err(e) = result { fail(&i18n::tr!("RustyPresenter could not run its windows: {reason}", reason = e)); }
     safe_mode::passed(&root);
+    // A save that failed and was not yet written again: one last try before the app goes.
+    app.save_if_unsaved();
     forget_live_state(&app, &root);
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
     if recovery::restart::requested() { recovery::restart::relaunch(); }

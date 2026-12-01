@@ -6,8 +6,41 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// The biggest answer body taken by default: the largest real ones are slide pictures well under this. Anything
+/// on the Wi-Fi can answer on the computer's port, so nothing it says is trusted to size a buffer.
+pub const MAX_BODY: usize = 8 << 20;
+/// The longest status or header line, and the most headers, in an answer.
+const MAX_HEAD_LINE: u64 = 8 << 10;
+const MAX_HEADERS: usize = 100;
+/// The longest line of a live-updates stream (each message is the whole state as JSON on one `data:` line).
+const MAX_EVENT_LINE: usize = 4 << 20;
+
+fn bad(why: &str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, why.to_string()) }
+
+/// The socket, read with a time limit for the whole answer as well as for each read: a peer that keeps dripping
+/// a byte now and then is cut off at `by` instead of holding the request open for ever.
+pub struct Timed { s: TcpStream, wait: Duration, by: Option<Instant> }
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(by) = self.by {
+            let left = by.saturating_duration_since(Instant::now());
+            if left.is_zero() { return Err(io::ErrorKind::TimedOut.into()) }
+            self.s.set_read_timeout(Some(left.min(self.wait).max(Duration::from_millis(1))))?;
+        }
+        self.s.read(buf)
+    }
+}
+
+/// One line, but no longer than `cap` bytes (`InvalidData` past that).
+fn read_line_capped<R: BufRead + ?Sized>(r: &mut R, line: &mut String, cap: u64) -> io::Result<usize> {
+    let n = (&mut *r).take(cap).read_line(line)?;
+    if n as u64 >= cap && !line.ends_with('\n') { return Err(bad("line too long")) }
+    Ok(n)
+}
 
 /// An answer: its status, headers (names in small letters) and body.
 #[derive(Debug, Clone, Default)]
@@ -42,11 +75,16 @@ pub struct Client {
     pub host: String,
     cookies: Mutex<Vec<(String, String)>>,
     pub timeout: Duration,
+    /// The longest a whole answer may take (`None`: no limit beyond `timeout` for each read).
+    pub deadline: Option<Duration>,
+    /// The biggest answer body taken.
+    pub max_body: usize,
 }
 
 impl Client {
     pub fn new(host: &str) -> Client {
-        Client { host: host.to_string(), cookies: Mutex::new(Vec::new()), timeout: Duration::from_secs(5) }
+        // 30 s for a whole answer: plenty for a slide picture over weak Wi-Fi, but a request cannot hang for ever.
+        Client { host: host.to_string(), cookies: Mutex::new(Vec::new()), timeout: Duration::from_secs(5), deadline: Some(Duration::from_secs(30)), max_body: MAX_BODY }
     }
 
     pub fn set_cookie(&self, name: &str, value: Option<&str>) {
@@ -87,7 +125,8 @@ impl Client {
         head += "\r\n";
         s.write_all(head.as_bytes())?;
         s.write_all(body)?;
-        let r = read_response(BufReader::new(s))?;
+        let by = self.deadline.map(|d| Instant::now() + d);
+        let r = read_response_capped(BufReader::new(Timed { s, wait: self.timeout, by }), self.max_body)?;
         for (n, v) in r.set_cookies() { self.set_cookie(&n, Some(&v)) }
         Ok(r)
     }
@@ -103,19 +142,25 @@ impl Client {
         if let Some(c) = self.cookie_header() { head += &format!("Cookie: {c}\r\n") }
         head += "\r\n";
         s.write_all(head.as_bytes()).map_err(StreamEnd::Io)?;
-        let mut r = BufReader::new(s);
+        let by = self.deadline.map(|d| Instant::now() + d);
+        let mut r = BufReader::new(Timed { s, wait: self.timeout, by });
         let (status, headers) = read_head(&mut r).map_err(StreamEnd::Io)?;
         if status != 200 { return Err(StreamEnd::Status(status)) }
         let chunked = headers.iter().any(|(n, v)| n == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
+        // The stream itself is long-lived: no limit for the whole of it from here on (`quiet` and `go_on` end it).
+        r.get_mut().by = None;
         // Short waits from here on, so `go_on` is asked often; the line read so far is kept across them.
-        r.get_ref().set_read_timeout(Some(Duration::from_millis(500))).map_err(StreamEnd::Io)?;
+        r.get_ref().s.set_read_timeout(Some(Duration::from_millis(500))).map_err(StreamEnd::Io)?;
         let mut body: Box<dyn BufRead> = if chunked { Box::new(BufReader::new(Chunked::new(r))) } else { Box::new(r) };
         let mut sse = Sse::default();
         let mut line = Vec::new();
         let mut heard = std::time::Instant::now();
         loop {
             if !go_on() { return Ok(()) }
-            match body.read_until(b'\n', &mut line) {
+            // A line that never ends would fill the phone's memory.
+            let room = MAX_EVENT_LINE.saturating_sub(line.len());
+            if room == 0 { return Err(StreamEnd::Io(bad("event line too long"))) }
+            match (&mut body).take(room as u64).read_until(b'\n', &mut line) {
                 Ok(0) => return Err(StreamEnd::Closed),
                 Ok(_) if line.ends_with(b"\n") => {
                     heard = std::time::Instant::now();
@@ -156,32 +201,40 @@ pub fn connect(host: &str, timeout: Duration) -> io::Result<TcpStream> {
 /// The status line and headers.
 pub fn read_head(r: &mut impl BufRead) -> io::Result<(u16, Vec<(String, String)>)> {
     let mut line = String::new();
-    r.read_line(&mut line)?;
+    read_line_capped(r, &mut line, MAX_HEAD_LINE)?;
     let status = line.split_whitespace().nth(1).and_then(|s| s.parse().ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("not HTTP: {line:?}")))?;
     let mut headers = Vec::new();
     loop {
         line.clear();
-        if r.read_line(&mut line)? == 0 { break }
+        if read_line_capped(r, &mut line, MAX_HEAD_LINE)? == 0 { break }
         let l = line.trim_end();
         if l.is_empty() { break }
+        if headers.len() >= MAX_HEADERS { return Err(bad("too many headers")) }
         if let Some((n, v)) = l.split_once(':') { headers.push((n.trim().to_ascii_lowercase(), v.trim().to_string())) }
     }
     Ok((status, headers))
 }
 
-/// A whole answer: chunked, with a length, or up to the end.
-pub fn read_response(mut r: impl BufRead) -> io::Result<Response> {
+/// A whole answer: chunked, with a length, or up to the end; no bigger than `MAX_BODY`.
+pub fn read_response(r: impl BufRead) -> io::Result<Response> { read_response_capped(r, MAX_BODY) }
+
+/// A whole answer with a body of at most `cap` bytes (`InvalidData` for a bigger one). The buffer only grows
+/// with the bytes that really arrive, never with what the answer claims.
+pub fn read_response_capped(mut r: impl BufRead, cap: usize) -> io::Result<Response> {
     let (status, headers) = read_head(&mut r)?;
     let mut body = Vec::new();
     let find = |n: &str| headers.iter().find(|(h, _)| h == n).map(|(_, v)| v.clone());
     if find("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
-        Chunked::new(r).read_to_end(&mut body)?;
-    } else if let Some(n) = find("content-length").and_then(|v| v.parse::<usize>().ok()) {
-        body.resize(n, 0);
-        r.read_exact(&mut body)?;
+        Chunked::new(r).take(cap as u64 + 1).read_to_end(&mut body)?;
+        if body.len() > cap { return Err(bad("answer too big")) }
+    } else if let Some(n) = find("content-length").and_then(|v| v.parse::<u64>().ok()) {
+        if n > cap as u64 { return Err(bad("answer too big")) }
+        r.take(n).read_to_end(&mut body)?;
+        if body.len() as u64 != n { return Err(io::ErrorKind::UnexpectedEof.into()) }
     } else {
-        r.read_to_end(&mut body)?;
+        r.take(cap as u64 + 1).read_to_end(&mut body)?;
+        if body.len() > cap { return Err(bad("answer too big")) }
     }
     Ok(Response { status, headers, body })
 }
@@ -198,10 +251,13 @@ impl<R: BufRead> Read for Chunked<R> {
         if self.done || buf.is_empty() { return Ok(0) }
         if self.left == 0 {
             let mut line = String::new();
-            // The end of the chunk before (an empty line), then the next one's size.
+            // The end of the chunk before (an empty line), then the next one's size: short lines, and only a few.
+            let mut tries = 0;
             while line.trim().is_empty() {
+                tries += 1;
+                if tries > 4 { return Err(bad("bad chunk")) }
                 line.clear();
-                if self.inner.read_line(&mut line)? == 0 { self.done = true; return Ok(0) }
+                if read_line_capped(&mut self.inner, &mut line, 256)? == 0 { self.done = true; return Ok(0) }
             }
             let size = line.trim().split(';').next().unwrap_or("");
             self.left = usize::from_str_radix(size.trim(), 16).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad chunk"))?;
@@ -215,18 +271,24 @@ impl<R: BufRead> Read for Chunked<R> {
     }
 }
 
-/// Server-Sent Events, line by line: `data:` lines are joined, a blank line hands the message out.
+/// Server-Sent Events, line by line: `data:` lines are joined, a blank line hands the message out. A message
+/// bigger than `MAX_EVENT_LINE` in all is dropped whole, so many `data:` lines cannot fill the memory either.
 #[derive(Default)]
-pub struct Sse { data: Vec<String> }
+pub struct Sse { data: Vec<String>, size: usize }
 
 impl Sse {
     pub fn line(&mut self, line: &str) -> Option<String> {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
-            if self.data.is_empty() { return None }
+            let size = std::mem::take(&mut self.size);
+            if self.data.is_empty() || size > MAX_EVENT_LINE { self.data.clear(); return None }
             return Some(std::mem::take(&mut self.data).join("\n"));
         }
-        if let Some(d) = line.strip_prefix("data:") { self.data.push(d.strip_prefix(' ').unwrap_or(d).to_string()) }
+        if let Some(d) = line.strip_prefix("data:") {
+            let d = d.strip_prefix(' ').unwrap_or(d);
+            self.size = self.size.saturating_add(d.len() + 1);
+            if self.size > MAX_EVENT_LINE { self.data.clear() } else { self.data.push(d.to_string()) }
+        }
         None
     }
 }
@@ -338,6 +400,44 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let end = c.events("/x", Duration::from_secs(10), &|| !stop.load(std::sync::atomic::Ordering::Relaxed), |_| stop.store(true, std::sync::atomic::Ordering::Relaxed));
         assert!(end.is_ok() && t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_huge_claimed_length_is_refused_without_making_room_for_it() {
+        let (host, _h) = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 4000000000\r\n\r\n{}");
+        let e = Client::new(&host).get("/remote/status").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+        let r = read_response_capped(BufReader::new(&b"HTTP/1.1 200 OK\r\n\r\nhello"[..]), 4);
+        assert!(r.is_err(), "no length, but more than the cap");
+        let r = read_response_capped(BufReader::new(&b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhi"[..]), 100);
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::UnexpectedEof, "a short body is not taken as whole");
+    }
+
+    #[test]
+    fn an_endless_header_line_is_refused() {
+        let long = [&b"HTTP/1.1 200 OK\r\nX: "[..], &vec![b'a'; 20_000][..], &b"\r\n\r\n"[..]].concat();
+        assert_eq!(read_head(&mut BufReader::new(&long[..])).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        let many = format!("HTTP/1.1 200 OK\r\n{}\r\n", "X: 1\r\n".repeat(200));
+        assert!(read_head(&mut BufReader::new(many.as_bytes())).is_err());
+    }
+
+    /// A peer that drips a byte now and then is cut off at the deadline, not after each read's own wait.
+    #[test]
+    fn a_dripping_answer_stops_at_the_deadline() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = [0u8; 1024];
+            let _ = s.read(&mut b);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n");
+            while s.write_all(b"a").is_ok() { std::thread::sleep(Duration::from_millis(100)) }
+        });
+        let mut c = Client::new(&host);
+        c.deadline = Some(Duration::from_secs(1));
+        let t = std::time::Instant::now();
+        assert!(c.get("/remote/status").is_err());
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
     }
 
     #[test]

@@ -83,8 +83,14 @@ pub fn snap_to_guides(r: PctRect, others: &[PctRect], tol: f32) -> (PctRect, Vec
 }
 
 /// `r` moved by (dx, dy), kept inside the window.
+/// A box bigger than the window (an imported full-bleed picture) instead keeps covering it.
+/// Never `f32::clamp` here: it panics when its bounds cross, and that would close the app mid-service.
 pub fn move_by(r: PctRect, dx: f32, dy: f32) -> PctRect {
-    PctRect { x: (r.x + dx).clamp(0.0, 100.0 - r.w), y: (r.y + dy).clamp(0.0, 100.0 - r.h), ..r }
+    fn axis(pos: f32, len: f32) -> f32 {
+        let (a, b) = (0.0_f32, 100.0 - len);
+        pos.max(a.min(b)).min(a.max(b))
+    }
+    PctRect { x: axis(r.x + dx, r.w), y: axis(r.y + dy, r.h), ..r }
 }
 
 /// A box's resize handles: the sides and corners.
@@ -95,10 +101,12 @@ pub enum Handle { N, NE, E, SE, S, SW, W, NW }
 pub fn resize(r: PctRect, h: Handle, dx: f32, dy: f32, min: f32) -> PctRect {
     use Handle::*;
     let (mut left, mut top, mut right, mut bottom) = (r.x, r.y, r.x + r.w, r.y + r.h);
-    if matches!(h, W | NW | SW) { left = (left + dx).clamp(0.0, right - min); }
-    if matches!(h, E | NE | SE) { right = (right + dx).clamp(left + min, 100.0); }
-    if matches!(h, N | NW | NE) { top = (top + dy).clamp(0.0, bottom - min); }
-    if matches!(h, S | SW | SE) { bottom = (bottom + dy).clamp(top + min, 100.0); }
+    // max/min, not clamp: a box hugging an edge would make clamp's bounds cross and panic.
+    // There the box stays `min` big and may poke a little past the edge (sanitising tidies stage boxes).
+    if matches!(h, W | NW | SW) { left = (left + dx).max(0.0).min((right - min).max(0.0)); }
+    if matches!(h, E | NE | SE) { right = (right + dx).min(100.0).max(left + min); }
+    if matches!(h, N | NW | NE) { top = (top + dy).max(0.0).min((bottom - min).max(0.0)); }
+    if matches!(h, S | SW | SE) { bottom = (bottom + dy).min(100.0).max(top + min); }
     PctRect { x: left, y: top, w: right - left, h: bottom - top }
 }
 
@@ -340,6 +348,26 @@ mod tests {
         assert_eq!((big.x + big.w, big.y + big.h), (100.0, 100.0));
         assert_eq!(resize(r(10.0, 10.0, 20.0, 20.0), Handle::E, 5.0, 99.0, MIN_BOX), r(10.0, 10.0, 25.0, 20.0), "E moves only the right edge");
         assert_eq!(resize(r(10.0, 10.0, 20.0, 20.0), Handle::N, 0.0, -50.0, MIN_BOX), r(10.0, 0.0, 20.0, 30.0));
+    }
+
+    #[test]
+    fn move_and_resize_never_panic_on_oversized_or_edge_boxes() {
+        // An imported full-bleed picture, bigger than the slide: moving keeps it covering the slide.
+        let big = r(-10.0, -25.0, 120.0, 150.0);
+        assert_eq!(move_by(big, 0.0, 0.0), big);
+        assert_eq!(move_by(big, 50.0, -50.0), r(0.0, -50.0, 120.0, 150.0));
+        assert_eq!(move_by(big, -50.0, 50.0), r(-20.0, 0.0, 120.0, 150.0));
+        assert_eq!(nudge(big, Nudge::Right, false).x, -7.5);
+        // Edge boxes thinner than the minimum.
+        let e = resize(r(99.0, 0.0, 1.0, 10.0), Handle::E, 5.0, 0.0, 2.0);
+        assert_eq!((e.x, e.w), (99.0, 2.0));
+        let w = resize(r(0.0, 0.0, 1.0, 10.0), Handle::W, -5.0, 0.0, 2.0);
+        assert_eq!((w.x, w.w), (0.0, 1.0));
+        let s = resize(r(0.0, 99.0, 10.0, 1.0), Handle::S, 0.0, 5.0, 2.0);
+        assert_eq!((s.y, s.h), (99.0, 2.0));
+        let n = resize(r(0.0, 0.0, 10.0, 1.0), Handle::N, 0.0, -5.0, 2.0);
+        assert_eq!((n.y, n.h), (0.0, 1.0));
+        assert_eq!(nudge(r(97.0, 0.0, 3.0, 10.0), Nudge::Right, true).w, MIN_BOX);
     }
 
     #[test]

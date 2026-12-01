@@ -48,9 +48,17 @@ impl Chord {
         if self.shift { s.push_str("Shift+") }
         match NAMED.iter().find(|(_, route, _)| *route == self.key) {
             Some((stored, ..)) => s.push_str(stored),
-            None => s.push_str(&self.key.to_uppercase()),
+            None => s.push_str(&self.upper()),
         }
         s
+    }
+
+    /// The key in capitals, when that is one key that reads back as itself. Some letters are not ('ß' becomes
+    /// "SS", 'µ' another letter), so they stay as typed: otherwise the stored key can't be read and the action
+    /// loses every key it had (B74).
+    fn upper(&self) -> String {
+        let up = self.key.to_uppercase();
+        if up.chars().count() == 1 && up.to_lowercase() == self.key { up } else { self.key.clone() }
     }
 
     /// Reads the stored form. `None` for an empty or unknown one.
@@ -100,7 +108,9 @@ impl Chord {
             "Escape" => strings::esc(),
             "Delete" => strings::delete(),
             "Backspace" => strings::backspace(),
-            k => k.to_uppercase(),
+            // Other named keys (Home, Tab, F2…) read in capitals as before; one typed character as `to_text` writes it.
+            k if k.chars().count() > 1 => k.to_uppercase(),
+            _ => self.upper(),
         };
         match (self.ctrl, self.alt, self.shift) {
             (false, false, false) => key,

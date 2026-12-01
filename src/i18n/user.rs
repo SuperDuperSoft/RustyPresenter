@@ -4,7 +4,7 @@
 //! built-in translation (`super::catalog`).
 
 use super::{ENGLISH, extract, languages, placeholders, plural::Plurals, po::{self, Entry, PoFile}, tr};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashMap, path::Path};
 
 /// The language a user file is for: `es.po` → `es`. Other files, odd names and English give `None`.
 pub fn code_of(path: &Path) -> Option<String> {
@@ -70,6 +70,16 @@ impl Row {
         seen.join(", ")
     }
 }
+
+/// Entries by (context, msgid), borrowed. When a file has the same text twice, the first one wins, as a search would.
+fn by_key(entries: &[Entry]) -> HashMap<(&str, &str), &Entry> {
+    let mut map = HashMap::with_capacity(entries.len());
+    for e in entries { map.entry((e.ctx.as_deref().unwrap_or(""), e.id.as_str())).or_insert(e); }
+    map
+}
+
+/// Whether an entry is the one for this context and msgid, without building a key.
+fn is_entry(e: &Entry, ctx: &str, id: &str) -> bool { e.ctx.as_deref().unwrap_or("") == ctx && e.id == id }
 
 fn complete(forms: &[String]) -> bool { !forms.is_empty() && forms.iter().all(|f| !f.is_empty()) }
 
@@ -141,19 +151,22 @@ impl Draft {
     pub fn rows(&self) -> Vec<Row> {
         let builtin = super::builtin_po(&self.code).and_then(|t| po::parse(t).ok()).unwrap_or_default();
         let count = self.plurals().count;
+        // Looked up by (context, msgid) once per call, not a search per text: the template has thousands.
+        let builtin_by = by_key(&builtin.entries);
+        let mine_by = by_key(&self.file.entries);
         super::template().iter().map(|t| {
-            let key = t.key();
-            let b = builtin.entries.iter().find(|e| e.key() == key);
+            let key = (t.ctx.as_deref().unwrap_or(""), t.id.as_str());
+            let b = builtin_by.get(&key).copied();
             let usable = b.filter(|e| e.strs.iter().any(|s| !s.is_empty()));
             Row {
-                ctx: key.0.clone(),
+                ctx: key.0.to_string(),
                 id: t.id.clone(),
                 plural: t.plural.clone(),
                 note: t.extracted.join(" "),
                 places: t.refs.clone(),
                 builtin: usable.map(|e| e.strs.clone()).unwrap_or_default(),
                 builtin_guess: usable.is_some_and(|e| e.fuzzy() || !super::gaps_kept(e)),
-                mine: self.file.entries.iter().find(|e| e.key() == key).map(|e| {
+                mine: mine_by.get(&key).map(|e| {
                     let mut s = e.strs.clone();
                     if t.plural.is_some() { s.resize(count, String::new()) }
                     s
@@ -165,12 +178,11 @@ impl Draft {
     /// Sets the user's text for an English text (one per plural form). All boxes empty takes it out again.
     pub fn set(&mut self, ctx: &str, id: &str, forms: &[String]) {
         if forms.iter().all(String::is_empty) { return self.reset(ctx, id) }
-        let key = (ctx.to_string(), id.to_string());
-        let plural = super::template().iter().find(|e| e.key() == key).and_then(|e| e.plural.clone());
+        let plural = super::template().iter().find(|e| is_entry(e, ctx, id)).and_then(|e| e.plural.clone());
         let mut strs = forms.to_vec();
         if plural.is_some() { strs.resize(self.plurals().count, String::new()) } else { strs.truncate(1) }
         let entry = Entry { ctx: (!ctx.is_empty()).then(|| ctx.to_string()), id: id.to_string(), plural, strs, ..Default::default() };
-        match self.file.entries.iter_mut().find(|e| e.key() == key) {
+        match self.file.entries.iter_mut().find(|e| is_entry(e, ctx, id)) {
             Some(e) => *e = entry,
             None => self.file.entries.push(entry),
         }
@@ -178,8 +190,7 @@ impl Draft {
 
     /// Goes back to the built-in translation of an English text.
     pub fn reset(&mut self, ctx: &str, id: &str) {
-        let key = (ctx.to_string(), id.to_string());
-        self.file.entries.retain(|e| e.key() != key);
+        self.file.entries.retain(|e| !is_entry(e, ctx, id));
     }
 
     /// "Mark as reviewed": a native speaker read it all.
@@ -232,12 +243,16 @@ pub fn import(folder: &Path, text: &str, code: Option<&str>) -> Result<String, S
         .ok_or_else(|| tr!("This file does not say which language it is."))?;
     let mut d = Draft::open(&code);
     for key in ["Plural-Forms", "X-Native-Name", "X-English-Name", "X-Reviewed"] {
-        if let Some(v) = file.header(key).filter(|v| !v.is_empty()) { d.set_header(key, v) }
+        // A plural rule we cannot read is left out, so the language keeps its own rule instead of English's.
+        if let Some(v) = file.header(key).filter(|v| !v.is_empty() && (key != "Plural-Forms" || Plurals::parse(v).is_ok())) { d.set_header(key, v) }
     }
     let rows = d.rows();
-    let known: HashSet<(String, String)> = rows.iter().map(|r| (r.ctx.clone(), r.id.clone())).collect();
-    for e in file.entries.iter().filter(|e| e.translated() && known.contains(&e.key())) {
-        let row = rows.iter().find(|r| r.ctx == e.key().0 && r.id == e.id).expect("known");
+    // Row by (context, msgid), built once: a shared file has thousands of texts. Texts the app does not have are skipped.
+    let mut index: HashMap<(&str, &str), usize> = HashMap::with_capacity(rows.len());
+    for (i, r) in rows.iter().enumerate() { index.entry((r.ctx.as_str(), r.id.as_str())).or_insert(i); }
+    for e in file.entries.iter().filter(|e| e.translated()) {
+        let Some(&i) = index.get(&(e.ctx.as_deref().unwrap_or(""), e.id.as_str())) else { continue };
+        let row = &rows[i];
         if row.builtin == e.strs && !row.builtin_guess { d.reset(&row.ctx, &row.id) } else { d.set(&row.ctx, &row.id, &e.strs) }
     }
     d.save(folder)?;
@@ -333,9 +348,23 @@ mod tests {
         assert!(problems.iter().any(|p| p.contains("ko.po") && p.contains("UTF-8")), "{problems:?}");
         assert_eq!(i18n::take_problems(), problems, "kept for the window to show");
         assert!(i18n::take_problems().is_empty());
+        // Reading the folder again (each time the Language page shows) gives each note once, not once per read.
+        i18n::load_user_folder(&dir);
+        i18n::load_user_folder(&dir);
+        assert_eq!(i18n::take_problems(), problems, "not repeated");
         assert!(i18n::is_known("xx"), "the good file is read");
         i18n::set_language("de").unwrap();
         assert_ne!(tr!("Cancel"), "Cancel", "German stays built in");
+    }
+
+    #[test]
+    fn lookups_by_key_keep_the_first_of_two_and_treat_no_context_as_empty() {
+        let e = |ctx: Option<&str>, id: &str, s: &str| Entry { ctx: ctx.map(str::to_string), id: id.into(), strs: vec![s.into()], ..Default::default() };
+        let entries = [e(None, "Cancel", "first"), e(Some(""), "Cancel", "second"), e(Some("menu"), "Cancel", "menu")];
+        let map = by_key(&entries);
+        assert_eq!(map[&("", "Cancel")].strs, ["first"]);
+        assert_eq!(map[&("menu", "Cancel")].strs, ["menu"]);
+        assert!(is_entry(&entries[1], "", "Cancel") && !is_entry(&entries[2], "", "Cancel"));
     }
 
     #[test]

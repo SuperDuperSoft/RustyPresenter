@@ -334,6 +334,11 @@ export global SettingsDlg {
     in property <[string]> stream-listen-labels;
     in property <[string]> stream-listen-names;
     in-out property <int> stream-listen-index;
+    /// The warning under Listen when it would play on the output the stream takes this computer's sound from (an
+    /// echo on the stream: then Listen stays off when live); empty: none.
+    in property <string> stream-listen-echo;
+    /// Listen or "Sound from this computer" chosen: the Rust side looks for that echo again.
+    callback stream-listen-check();
 
     // ---- Songs ----
     /// Lines per slide minus one (0–5).

@@ -1,7 +1,7 @@
 //! Startup: the port (single instance), the data folder,
 //! `App`, the phone/web server and the daily backup.
 use crate::{app::App, server, store::Store};
-use std::{net::{SocketAddr, TcpListener, UdpSocket}, path::PathBuf, sync::Arc, time::Duration};
+use std::{net::{SocketAddr, TcpListener}, path::PathBuf, sync::Arc, time::Duration};
 
 /// The core of a running RustyPresenter, before any window.
 pub struct Started { pub app: Arc<App>, pub listener: TcpListener, pub root: PathBuf }
@@ -25,9 +25,14 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     store.clean_tmp();
     // New data names its first service in the computer's language, so that language is set before it is made.
     if !store.data_path().exists() { let _ = crate::i18n::set_language(&crate::i18n::resolve("")); }
-    let (loaded, from_backup) = match store.load_full() {
-        Ok(loaded) => (loaded, None),
-        Err(problem) => { let (loaded, said) = start_from_backup(&store, &problem, ask)?; (loaded, Some(said)) }
+    // No data.json but a backup (the file was deleted or lost in a copy): offer it before starting empty.
+    let mut from_backup = if store.data_path().exists() { None } else { offer_backup_for_missing_data(&store, &root, ask) };
+    let loaded = match store.load_checked() {
+        Ok(loaded) => loaded,
+        // Only a file that is there but cannot be understood offers a backup; a disk or permission problem is said
+        // as it is, so a backup never replaces data that could be read once the problem is fixed.
+        Err(crate::store::LoadError::Unreadable(problem)) => { let (loaded, said) = start_from_backup(&store, &problem, ask)?; from_backup = Some(said); loaded }
+        Err(crate::store::LoadError::Other(problem)) => return Err(problem),
     };
     let crate::store::Loaded { mut data, read_only } = loaded;
     let removed = crate::bible::blocklist::strip(&mut data);
@@ -35,12 +40,16 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     // from the file.
     let unsaved = if !read_only && (removed > 0 || !store.data_path().exists()) { store.save(&data).err() } else { None };
 
-    let lan_ip = UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| { s.connect("192.0.2.1:80").ok()?; s.local_addr().ok().map(|a| a.ip()) });
+    let lan_ip = crate::network::https::lan_ip();
     let lan_url = lan_ip.map(|ip| format!("http://{ip}:{port}/remote"));
     let app = App::new(store, data, port, lan_url);
+    // The phones' address follows the network when the Wi-Fi comes up late or the router changes it.
+    crate::network::follow_lan(&app);
     app.set_read_only(read_only);
     // 1.3: song auto-follow's worker (idle until a song follows the singers).
     app.start_follower();
+    // B56: a damaged song use log was set aside or left alone; said first, so a data.json line below wins.
+    if let Some(said) = app.usage.take_notice() { app.live().notice = Some(said); }
     if removed > 0 { app.live().notice = Some(crate::scripture::strings::passages_removed(removed)); }
     if let Some(e) = unsaved { app.live().notice = Some(crate::tr!("Could not save: {reason}", reason = e)); }
     if let Some(said) = from_backup { app.live().notice = Some(said); }
@@ -53,6 +62,22 @@ fn backup_when(created: &str) -> String {
         Ok(utc) => utc.and_utc().with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
         Err(_) => created.to_string(),
     }
+}
+
+/// There is no `data.json` but there is a backup: asks whether to start from the newest one. Gives the line the
+/// operator window shows, or None when nothing was asked or the answer was No (the app starts empty, the backup kept).
+fn offer_backup_for_missing_data(store: &Store, root: &std::path::Path, ask: &dyn Fn(&str) -> bool) -> Option<String> {
+    let newest = store.backups().into_iter().next()?;
+    let when = backup_when(&newest.created);
+    let question = crate::tr!(
+        "No saved songs and services were found in {folder}, but there is a backup made {when}.\n\nStart from that backup? Choose No to start with an empty library; the backup is kept.",
+        folder = root.display(), when = when);
+    if !ask(&question) { return None }
+    // Nothing to set aside: there is no data.json. A restore that fails starts empty and says why.
+    Some(match store.restore(&newest.name) {
+        Ok(_) => crate::tr!("Started from the backup made {when}.", when = when),
+        Err(e) => crate::tr!("The backup made {when} could not be used, so the app started empty: {reason}", when = when, reason = e),
+    })
 }
 
 /// `data.json` could not be read (`problem`). With a complete backup to offer, asks whether to start from the
@@ -80,7 +105,7 @@ fn start_from_backup(store: &Store, problem: &str, ask: &dyn Fn(&str) -> bool) -
 /// The console banner; `quit` says how to quit.
 pub fn banner(s: &Started, quit: &str) {
     println!("\n  RustyPresenter {}\n", env!("CARGO_PKG_VERSION"));
-    if let Some(u) = &s.app.lan_url { println!("  Remote:        {u}"); }
+    if let Some(u) = crate::network::lan_url(&s.app) { println!("  Remote:        {u}"); }
     let portable = if crate::platform::data_folder::portable_dir().is_some() { "  (portable: beside the app)" } else { "" };
     println!("  Your data:     {}{portable}", s.root.display());
     println!("\n  {quit}\n");
@@ -223,6 +248,31 @@ mod tests {
         let empty = test_dir();
         std::fs::write(Store::open(empty.clone()).unwrap().data_path(), b"garbage").unwrap();
         assert!(open_asking(listener(), empty, 0, &|_| panic!("nothing to ask about")).is_err());
+    }
+
+    /// B76: a missing data.json with a backup beside it offers the backup; No starts empty and keeps the backup.
+    #[test]
+    fn missing_data_offers_the_newest_backup() {
+        let root = test_dir();
+        let store = Store::open(root.clone()).unwrap();
+        let mut data = Data::default();
+        data.songs.push(crate::model::Song { title: "Amazing Grace".into(), ..Default::default() });
+        store.save(&data).unwrap();
+        store.backup(&data).unwrap();
+        std::fs::remove_file(store.data_path()).unwrap();
+        let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
+        // With nobody to ask: empty, as before.
+        let quiet = open(listener(), root.clone(), 0).unwrap();
+        assert!(quiet.app.data().songs.is_empty());
+        assert_eq!(store.backups().len(), 1, "the backup is kept");
+        drop(quiet);
+        std::fs::remove_file(store.data_path()).unwrap();
+        // On Yes: the backup's songs, and the operator is told.
+        let asked = std::cell::RefCell::new(vec![]);
+        let started = open_asking(listener(), root.clone(), 0, &|q| { asked.borrow_mut().push(q.to_string()); true }).unwrap();
+        assert!(asked.borrow()[0].starts_with("No saved songs and services were found"), "{:?}", asked.borrow());
+        assert_eq!(started.app.data().songs[0].title, "Amazing Grace");
+        assert!(started.app.live().notice.as_deref().is_some_and(|n| n.starts_with("Started from the backup made")));
     }
 
     const XX: &str = "msgid \"\"\nmsgstr \"\"\n\"Language: xx\\n\"\n\nmsgid \"Sunday Service\"\nmsgstr \"Culto dominical\"\n";

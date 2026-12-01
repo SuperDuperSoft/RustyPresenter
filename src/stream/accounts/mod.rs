@@ -242,10 +242,23 @@ pub async fn prepare(client: &reqwest::Client, ends: &Ends, ids: &Ids, destinati
     let made = match destination.service {
         Service::YouTube => google::prepare(client, ends, ids, saved, details).await,
         Service::Facebook => facebook::prepare(client, ends, saved, details).await,
-        Service::Twitch => twitch::prepare(client, ends, ids, saved, details).await,
+        Service::Twitch => {
+            // Twitch's refresh token works once: the new one is kept the moment it comes, so a call after it that
+            // fails (the internet, Twitch itself) does not leave only the spent one for next week.
+            let store = super::keys::app_store();
+            let keep_now = |renewed: &str| keep_renewed(store.as_ref(), destination.id, renewed);
+            twitch::prepare(client, ends, ids, saved, details, &keep_now).await
+        }
         _ => Err("this service has no sign-in".into()),
     };
     made.map(|l| Live { destination: destination.id, ..l })
+}
+
+/// Keeps a renewed Twitch sign-in for `destination` at once, with the account's name kept before it.
+fn keep_renewed(store: &dyn KeyStore, destination: Uuid, renewed: &str) {
+    if destination.is_nil() { return }
+    let name = kept(store, destination).map(|(n, _)| n).unwrap_or_default();
+    if let Err(e) = keep(store, destination, &name, renewed) { eprintln!("twitch: the renewed sign-in could not be kept: {e}") }
 }
 
 /// How many are watching `live` now; `None` when the service does not say. The sign-in is renewed first when it
@@ -282,10 +295,12 @@ async fn failed(r: reqwest::Response) -> String {
 }
 
 /// The answer as JSON, or what went wrong.
+/// The error is said without its address: a Facebook address carries a token that does not run out, and this
+/// text goes to the log and into notices.
 async fn json(r: Result<reqwest::Response, reqwest::Error>) -> Result<serde_json::Value, String> {
-    let r = r.map_err(|e| e.to_string())?;
+    let r = r.map_err(|e| e.without_url().to_string())?;
     if !r.status().is_success() { return Err(failed(r).await) }
-    r.json().await.map_err(|e| e.to_string())
+    r.json().await.map_err(|e| e.without_url().to_string())
 }
 
 /// What the operator is told about signing in.

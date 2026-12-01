@@ -96,25 +96,32 @@ pub fn tag_in(url: &str) -> Option<String> {
 pub fn page(base: &str, tag: &str) -> String { format!("{base}/tag/{tag}") }
 
 /// The newest release's tag. `Ok(None)`: there is none to be seen (no release yet, or the project is not public).
-pub async fn latest(base: &str) -> Result<Option<String>, FetchError> {
+pub async fn latest(base: &str) -> Result<Option<String>, FetchError> { Ok(asked(base).await?.flatten()) }
+
+/// What GitHub's "latest" answered: `None` when it points at a release whose tag is no version (another release
+/// in the same project, such as the video player's `libmpv-r2`), `Some(None)` when there is no release at all.
+async fn asked(base: &str) -> Result<Option<Option<String>>, FetchError> {
     let url = format!("{base}/latest");
     let resp = crate::youtube::fetch::first_hop_client()?.get(&url).send().await?;
     let status = resp.status();
-    if status.as_u16() == 404 { return Ok(None) }
+    if status.as_u16() == 404 { return Ok(Some(None)) }
     if !status.is_redirection() {
         // GitHub answers with the releases page itself when there is no release.
-        return if status.is_success() { Ok(None) } else { Err(FetchError::Http(status.as_u16(), url)) };
+        return if status.is_success() { Ok(Some(None)) } else { Err(FetchError::Http(status.as_u16(), url)) };
     }
     let to = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| resp.url().join(to).ok());
-    Ok(to.and_then(|to| tag_in(to.as_str())))
+    let Some(to) = to else { return Ok(Some(None)) };
+    let is_release = to.path().contains("/releases/tag/");
+    Ok(match tag_in(to.as_str()) { Some(tag) => Some(Some(tag)), None if is_release => None, None => Some(None) })
 }
 
-/// Asks GitHub and keeps the answer. An error leaves what was known as it was.
+/// Asks GitHub and keeps the answer. An error leaves what was known as it was, and so does a "latest" release that
+/// is no version: one such release must not hide a newer version found before.
 pub async fn check(root: &Path, base: &str, now: DateTime<Utc>) -> Result<State, FetchError> {
-    let found = latest(base).await?;
+    let found = asked(base).await?;
     let mut state = load(root);
     state.checked = Some(now);
-    state.latest = found;
+    if let Some(found) = found { state.latest = found }
     save(root, &state);
     Ok(state)
 }
@@ -238,6 +245,8 @@ mod tests {
         // A tag that is no version is no release to offer.
         web.point("/SuperDuperSoft/RustyPresenter/releases/latest", "/SuperDuperSoft/RustyPresenter/releases/tag/nightly");
         assert_eq!(latest(&base).await.unwrap(), None);
+        // ...and it does not hide the version found before (another release of the project became "latest").
+        assert_eq!(check(&dir, &base, now).await.unwrap().latest.as_deref(), Some("v1.5.0"));
         // GitHub in trouble: an error, and what was known stays.
         web.fail_all(503);
         assert!(matches!(check(&dir, &base, now).await, Err(FetchError::Http(503, _))));

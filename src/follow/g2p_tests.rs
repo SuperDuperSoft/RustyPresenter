@@ -140,3 +140,14 @@ fn coarse_folds_sounds_singers_mix_up() {
     assert_eq!(coarse("lɔst"), coarse("lɑːst"));
     assert_eq!(coarse("nɛvɚ"), "nevəɹ".chars().collect::<Vec<_>>());
 }
+
+#[test]
+fn a_huge_made_up_word_does_not_run_out_of_stack() {
+    // Each "ing" or "ly" taken off used to be one call deeper: tens of thousands of them overflowed the stack.
+    for w in ["ing".repeat(50_000), "ly".repeat(50_000), "ness".repeat(20_000)] {
+        assert!(!variants(&w).is_empty());
+        assert!(phonemes(&w).is_some());
+    }
+    // Real words keep all their endings.
+    assert_eq!(phonemes("singing").as_deref(), Some("sɪŋɪŋ"));
+}

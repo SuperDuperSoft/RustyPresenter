@@ -84,6 +84,12 @@ pub async fn ensure(deps: &Path, model: &Model, base: &str, progress: &(dyn Fn(u
     let url = |file: &str| format!("{base}/{}/resolve/{}/{file}", model.repo, model.rev);
     for f in SMALL_FILES {
         let bytes = get_bytes(&url(f), 1024 * 1024).await?;
+        // These have no pinned fingerprint, so at least refuse anything that isn't a JSON object (an error page,
+        // a cut-off file) before it is kept and marks the model as installed.
+        if !small_file_ok(&bytes) {
+            eprintln!("{} is not a JSON object; not kept", url(f));
+            return Err(FetchError::Checksum);
+        }
         let to = dir.join(f);
         crate::store::write_atomic(&to, &bytes).map_err(|e| io_at(&to, e))?;
     }
@@ -91,6 +97,11 @@ pub async fn ensure(deps: &Path, model: &Model, base: &str, progress: &(dyn Fn(u
     crate::store::write_atomic(&to, licence(model).as_bytes()).map_err(|e| io_at(&to, e))?;
     download(&url(model.weights), &dir.join(model.weights), model.sha256, model.size, progress, cancel).await?;
     Ok(dir)
+}
+
+/// Whether a downloaded `config.json` / `vocab.json` is a whole JSON object.
+fn small_file_ok(bytes: &[u8]) -> bool {
+    matches!(serde_json::from_slice::<serde_json::Value>(bytes), Ok(serde_json::Value::Object(_)))
 }
 
 /// Streams `url` into `<to>.part` (going on from what is already there), checks its SHA-256 and size, then

@@ -469,6 +469,10 @@ pub mod tr {
     pub fn no_folder(path: &str, why: &str) -> String { tr!("Could not use the recordings folder {path}: {why}", path = path, why = why) }
     pub fn low_disk(free: &str, need: &str) -> String { tr!("The recordings folder's disk has only {free} free. An hour of recording needs about {need}. Choose another folder in Settings → Livestream → Recording.", free = free, need = need) }
     pub fn disk_full() -> String { tr!("The disk is almost full, so the recording stopped.") }
+    pub fn disk_low(minutes: u64) -> String {
+        crate::trn!("The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop.",
+            "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop.", minutes)
+    }
     pub fn not_started(why: &str) -> String { tr!("The recording could not start: {why}", why = why) }
     pub fn failed(why: &str) -> String { tr!("The recording stopped: {why}", why = why) }
     pub fn recording() -> String { tr!("Recording the audience screen.") }

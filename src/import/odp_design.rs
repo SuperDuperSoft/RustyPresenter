@@ -25,6 +25,8 @@ pub struct OdpDesigns {
     pub placeholders: usize,
     /// Each slide's automatic time in ms (LibreOffice's automatic page change); designed slides keep none yet.
     pub advance_ms: Vec<Option<u32>>,
+    /// Shown pages past `MAX_SLIDES`, which were not converted (nothing of theirs is stored).
+    pub left_out: usize,
 }
 
 /// An .odp file as editable slides, its pictures copied into the store. For the deck import's "Editable slides".
@@ -55,21 +57,25 @@ pub fn convert<R: Read + Seek>(r: R, put: &mut dyn FnMut(&[u8], &str) -> Option<
     let mut pkg = Package::open(r)?;
     let content = pkg.part("content.xml")?;
     let styles = pkg.part("styles.xml").unwrap_or_else(|| "<none/>".into());
-    let cdoc = Document::parse(&content).ok()?;
-    let sdoc = Document::parse(&styles).ok()?;
+    // Depth-checked: the shapes, words and lists below are read by functions that call themselves per level.
+    let cdoc = super::notes::parse_xml(&content)?;
+    let sdoc = super::notes::parse_xml(&styles)?;
     let sheet = Sheet::new(&cdoc, &sdoc);
     let transitions = super::transitions::odp_doc(&cdoc);
     let advance_ms = super::transitions::odp_advance_doc(&cdoc);
     let mut cv = Converter { pkg, put, pictures: HashMap::new(), placeholders: 0 };
     let mut designs = Vec::new();
-    for (i, page) in odp_pages(&cdoc).into_iter().enumerate() {
+    let pages = odp_pages(&cdoc);
+    // An editable slide set holds MAX_SLIDES: the rest are counted for the job's note, not converted.
+    let left_out = pages.len().saturating_sub(crate::design::MAX_SLIDES);
+    for (i, page) in pages.into_iter().take(crate::design::MAX_SLIDES).enumerate() {
         let mut d = cv.page(&sheet, page);
         d.transition = transitions.get(i).copied().flatten().unwrap_or_default();
         d.notes = page.children().find(|n| is(n, "notes")).map(odp_notes).unwrap_or_default();
         d.sanitise();
         designs.push(d);
     }
-    Some(OdpDesigns { designs, placeholders: cv.placeholders, advance_ms })
+    Some(OdpDesigns { designs, placeholders: cv.placeholders, advance_ms, left_out })
 }
 
 // ---- Styles ----
@@ -855,14 +861,20 @@ fn border(v: &str, geo: &Page) -> Option<Outline> {
 /// A table (`table:table` in a frame): columns, rows, cells with their words, fills and borders (the cell's own
 /// style, else its table template's). None when it has no cells.
 fn table<'a, 'i>(ctx: &Ctx<'_, 'a, 'i>, t: Node<'a, 'i>, geo: &Page, dark: bool) -> Option<Table> {
-    let repeat = |n: &Node| attr(n, "number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, crate::design::rich::TABLE_MAX);
+    let max = crate::design::rich::TABLE_MAX;
+    let repeat = |n: &Node| attr(n, "number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, max);
+    // Cut to the largest table while reading: a file can declare millions of columns or rows, and a cell is made
+    // for each place, which would run the computer out of memory.
     let mut cols = Vec::new();
-    for c in t.descendants().filter(|n| is(n, "table-column")) {
+    'cols: for c in t.descendants().filter(|n| is(n, "table-column")) {
         let w = attr_in(&c, "table", "style-name").and_then(|s| ctx.style("table-column", s)).and_then(|s| child(s, "table-column-properties")).and_then(|p| attr(&p, "column-width")).and_then(length).unwrap_or(1.0);
-        for _ in 0..repeat(&c) { cols.push(w) }
+        for _ in 0..repeat(&c) {
+            if cols.len() >= max { break 'cols }
+            cols.push(w)
+        }
     }
-    let rows_n: Vec<Node> = t.descendants().filter(|n| is(n, "table-row")).collect();
-    let nc = cols.len().max(rows_n.iter().map(|r| r.children().filter(|c| is(c, "table-cell") || is(c, "covered-table-cell")).map(|c| repeat(&c)).sum::<usize>()).max().unwrap_or(0));
+    let rows_n: Vec<Node> = t.descendants().filter(|n| is(n, "table-row")).take(max).collect();
+    let nc = cols.len().max(rows_n.iter().map(|r| r.children().filter(|c| is(c, "table-cell") || is(c, "covered-table-cell")).map(|c| repeat(&c)).sum::<usize>()).max().unwrap_or(0)).min(max);
     if nc == 0 || rows_n.is_empty() { return None }
     cols.resize(nc, cols.last().copied().unwrap_or(1.0));
     let template = attr_in(&t, "table", "template-name").and_then(|n| ctx.sheet.templates.get(n)).copied();
@@ -876,6 +888,7 @@ fn table<'a, 'i>(ctx: &Ctx<'_, 'a, 'i>, t: Node<'a, 'i>, geo: &Page, dark: bool)
         rows.push(h);
         let mut made = 0;
         for c in row.children().filter(|c| is(c, "table-cell") || is(c, "covered-table-cell")) {
+            if made == nc { break }
             for _ in 0..repeat(&c) {
                 if made == nc { break }
                 made += 1;

@@ -703,6 +703,30 @@ fn stopping_the_stream_says_how_it_went() {
 }
 
 #[test]
+fn stopping_a_live_stream_with_the_button_says_how_it_went_once() {
+    if !has_ffmpeg() { return eprintln!("no ffmpeg here: skipped") }
+    let app = test_app();
+    let folder = std::env::temp_dir().join(format!("rp-record-ui-{}", uuid::Uuid::new_v4()));
+    app.data().settings.record = RecordPrefs { size: Preset::P720, folder: folder.display().to_string(), sound: "none".into(), ..Default::default() };
+    let room = Arc::new(Room { open: true, ..Default::default() });
+    let op = open(&app, &room);
+    refresh(&op);
+    op.toggle_recording();
+    assert!(op.is_recording(), "{:?}", toasts(&op));
+    // As Go Live leaves it: live, with one destination that came up.
+    op.record.live.set(true);
+    *op.record.links.borrow_mut() = vec![("YouTube".into(), false)];
+    op.say_links(&[stream::send::Link { up: true, ..Default::default() }]);
+    op.toggle_recording();
+    testing::wait_ended(&op);
+    let said = toasts(&op).iter().filter(|(t, _)| t.starts_with("The stream ran")).count();
+    assert_eq!(said, 1, "{:?}", toasts(&op));
+    let log = std::fs::read_to_string(stream::report::log_file(&app.store.root.join("logs"))).unwrap();
+    assert!(log.contains("  YouTube: connected, lost 0 times"), "{log}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn a_destination_that_never_connects_is_said_once() {
     let app = test_app();
     let room = Arc::new(Room { open: true, ..Default::default() });

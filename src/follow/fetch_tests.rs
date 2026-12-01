@@ -89,6 +89,29 @@ async fn fetch_checks_sha256() {
     }
 }
 
+#[test]
+fn small_files_must_be_json_objects() {
+    assert!(small_file_ok(b"{}"));
+    assert!(small_file_ok(b"{\"<pad>\": 0}"));
+    assert!(!small_file_ok(b"<html>Service Unavailable</html>"));
+    assert!(!small_file_ok(b"{\"<pad>\": 0, \"<s>\""));
+    assert!(!small_file_ok(b"[1, 2]"));
+    assert!(!small_file_ok(b""));
+}
+
+#[tokio::test]
+async fn a_broken_small_file_is_not_kept() {
+    let hub = hub().await;
+    for (f, body) in [("config.json", b"<html>oops</html>".to_vec()), ("vocab.json", b"{}".to_vec()), ("model.safetensors", vec![1, 2, 3])] {
+        hub.files.lock().unwrap().insert(format!("/facebook/tiny/resolve/abc123/{f}"), body);
+    }
+    let deps = temp();
+    let model = Model { sha256: "", size: 3, ..TEST_MODEL };
+    assert_eq!(ensure(&deps, &model, &hub.base, &|_, _| {}, &CancellationToken::new()).await, Err(FetchError::Checksum));
+    assert!(!models_dir(&deps).join("tiny").join("config.json").exists());
+    assert_eq!(installed(&deps, &model), None);
+}
+
 /// The real download, into this computer's own data folder (where Settings puts it): 360 MB from Hugging Face.
 /// Not run by itself: `cargo test real_download -- --ignored --nocapture`.
 #[tokio::test]

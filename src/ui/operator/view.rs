@@ -192,7 +192,7 @@ impl OperatorSnapshot {
             settings: data.settings.clone(),
             monitors: app.monitors(),
             windows,
-            lan_url: app.lan_url.clone(),
+            lan_url: crate::network::lan_url(app),
             player_missing: false,
             backups: app.store.backups(),
             phones_list: app.phones.lock().unwrap().iter().map(|p| (p.id, p.name.clone(), p.may_draw)).collect(),

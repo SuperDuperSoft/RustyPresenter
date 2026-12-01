@@ -6,11 +6,13 @@
 ;            -DOUTFILE=<setup.exe> -DICON=<icon.ico> rustypresenter.nsi
 ;
 ; FILES_NSH holds the File lines for everything staged, UNFILES_NSH the matching Delete/RMDir lines, so the
-; uninstaller removes only what was installed, never a whole folder.
+; uninstaller removes only what was installed, never a whole folder. Files an earlier version shipped and this one
+; does not are named in DELETE_DROPPED_FILES below.
 ;
 ; - Per user, no admin rights: %LOCALAPPDATA%\Programs\RustyPresenter.
 ; - Start menu and desktop shortcuts, an uninstaller, an entry in Settings > Apps.
 ; - The data folder %LOCALAPPDATA%\RustyPresenter is deleted only when the box on the uninstall page is ticked.
+; - The firewall opening for phones is closed on uninstall when its box (ticked) stays ticked; Windows asks an administrator.
 ; - Running it again upgrades in place: same folder, same uninstall entry.
 
 !ifndef VERSION
@@ -69,6 +71,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 Var DeleteDataBox
 Var DeleteData
+Var FirewallBox
+Var CloseFirewall
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -110,6 +114,19 @@ FunctionEnd
 !insertmacro CLOSE_APP_FIRST ""
 !insertmacro CLOSE_APP_FIRST "un."
 
+; FILES_NSH and UNFILES_NSH list only this build's files, so a file an earlier version shipped and this one does not
+; would stay behind, and with it the folder after an uninstall. These are such files: exact names, or the "libmpv-" and
+; "pdfium-" prefixes make-installer.sh gives the libraries' notices; never a wildcard over the whole folder, which the
+; user may share with other programs. Add a name here whenever make-installer.sh stops staging it.
+!macro DELETE_DROPPED_FILES
+  Delete "$INSTDIR\licenses\libmpv-*"
+  Delete "$INSTDIR\licenses\pdfium-*"
+  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\libstdc++-6.dll"
+  Delete "$INSTDIR\libgcc_s_seh-1.dll"
+  Delete "$INSTDIR\libwinpthread-1.dll"
+!macroend
+
 Function .onInit
   SetShellVarContext current
 FunctionEnd
@@ -131,6 +148,14 @@ FunctionEnd
 Section "${PRODUCT}" SecMain
   SectionIn RO
   Call CloseAppFirst
+  ; An upgrade: clear what the old version may have left that this one does not ship (FILES_NSH puts back the rest).
+  ; Only over our own install (its uninstaller and our licence list; CloseAppFirst has already removed the exe),
+  ; never in a folder that merely holds DLLs of the same name and some other program's uninstall.exe.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    ${If} ${FileExists} "$INSTDIR\licenses\THIRD-PARTY-LICENSES.txt"
+      !insertmacro DELETE_DROPPED_FILES
+    ${EndIf}
+  ${EndIf}
   !include "${FILES_NSH}"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -156,7 +181,7 @@ Function un.onInit
   SetShellVarContext current
 FunctionEnd
 
-; Unticked unless the user ticks it; a silent uninstall (/S) never shows it, so it keeps the data.
+; The data box is unticked unless the user ticks it; a silent uninstall (/S) never shows this page, so it keeps the data.
 Function un.DataPage
   !insertmacro MUI_HEADER_TEXT "Your songs and services" "They are kept unless you tick the box."
   nsDialogs::Create 1018
@@ -169,15 +194,28 @@ Function un.DataPage
   ${NSD_CreateCheckbox} 0 52u 100% 12u "Also &delete that folder and everything in it (this cannot be undone)"
   Pop $DeleteDataBox
   ${NSD_SetState} $DeleteDataBox ${BST_UNCHECKED}
+  ; Ticked: with the program gone, the opening would let in whatever is later put at its path. A silent
+  ; uninstall (/S) never shows this page, so it never asks for an administrator.
+  ${NSD_CreateCheckbox} 0 70u 100% 12u "Also close the firewall opening for phones (Windows asks an administrator)"
+  Pop $FirewallBox
+  ${NSD_SetState} $FirewallBox ${BST_CHECKED}
   nsDialogs::Show
 FunctionEnd
 
 Function un.DataPageLeave
   ${NSD_GetState} $DeleteDataBox $DeleteData
+  ${NSD_GetState} $FirewallBox $CloseFirewall
 FunctionEnd
 
 Section "Uninstall"
   Call un.CloseAppFirst
+  ; The rules LetPhonesIn (or Settings, or Windows' own question) made for this program's path. Without an
+  ; administrator's OK they stay; the uninstall goes on either way.
+  ${If} $CloseFirewall == ${BST_CHECKED}
+    DetailPrint "Asking Windows to close the firewall opening for phones (it needs an administrator's OK)"
+    ExecShell "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name=all program="$INSTDIR\${EXE}" dir=in' SW_HIDE
+  ${EndIf}
+  !insertmacro DELETE_DROPPED_FILES
   !include "${UNFILES_NSH}"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"

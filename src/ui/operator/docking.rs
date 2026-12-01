@@ -55,8 +55,9 @@ pub(crate) struct Dock {
     tight: RefCell<[bool; 11]>,
     wins: RefCell<Vec<Win>>,
     next_id: Cell<u32>,
-    /// A divider being dragged: its window, the divider as the drag began and the tree then.
-    bar_drag: RefCell<Option<(u32, Divider, Node)>>,
+    /// A divider being dragged: its window, its place in the window's dividers, the divider as the drag began and the
+    /// tree then.
+    bar_drag: RefCell<Option<(u32, usize, Divider, Node)>>,
     save_timer: slint::Timer,
     /// While windows of their own are open: notices when one was moved, to remember where it is.
     watch_timer: slint::Timer,
@@ -487,13 +488,15 @@ impl Operator {
     }
 
     fn dock_bar_moved(&self, i: usize, id: u32, b: usize, delta: f32) {
-        let started = self.dock.bar_drag.borrow().as_ref().is_some_and(|(w, _, _)| *w == id);
+        // The same divider of the same window: a drag left over from a press that never ended (no release came)
+        // must not be carried on, or its old tree would undo what changed since.
+        let started = self.dock.bar_drag.borrow().as_ref().is_some_and(|(w, k, _, _)| *w == id && *k == b);
         if !started {
             let Some(d) = self.dock.wins.borrow()[i].placed.dividers.get(b).cloned() else { return };
             let root = self.dock.prefs.borrow().current.windows[i].root.clone();
-            *self.dock.bar_drag.borrow_mut() = Some((id, d, root));
+            *self.dock.bar_drag.borrow_mut() = Some((id, b, d, root));
         }
-        let Some((_, d, root)) = self.dock.bar_drag.borrow().clone() else { return };
+        let Some((_, _, d, root)) = self.dock.bar_drag.borrow().clone() else { return };
         let mut root = root;
         dock::drag_divider(&mut root, &d, delta);
         self.dock.prefs.borrow_mut().current.windows[i].root = root;
@@ -754,7 +757,11 @@ impl Operator {
             // and media open along the bottom (folded again when another layout is chosen after it).
             if b == Builtin::ProPresenter { self.set_slide_view(super::slides::SlideView::Grid, Some(180)) }
             let was_easy = self.dock.prefs.borrow().chosen == Chosen::Builtin(Builtin::EasyWorship);
-            if b == Builtin::EasyWorship { self.ui.set_bin_open(true) } else if was_easy { self.ui.set_bin_open(false) }
+            if b == Builtin::EasyWorship {
+                self.ui.set_bin_open(true);
+                // Its thumbnails were not drawn while it was folded.
+                self.render_media();
+            } else if was_easy { self.ui.set_bin_open(false) }
             return self.dock_choose(Chosen::Builtin(b), Layout::builtin(b));
         }
         if let Some(name) = key.strip_prefix("layout:saved:") {
@@ -930,7 +937,11 @@ pub fn wire(op: &Rc<Operator>) {
     op.ui.on_slides_welcome_screens(move || if let Some(op) = me.upgrade() { op.ui.invoke_screens() });
     // The library's fold: every window follows (View → Show media library says the same).
     let me = op.me.clone();
-    op.ui.on_bin_fold(move |open| if let Some(op) = me.upgrade() { op.ui.set_bin_open(open) });
+    op.ui.on_bin_fold(move |open| if let Some(op) = me.upgrade() {
+        op.ui.set_bin_open(open);
+        // Its thumbnails are drawn only while it is open (`media_bin`).
+        if open { op.render_media() }
+    });
     // Its first size: the testing backend never resizes, so the window starts at what it has.
     let size = op.ui.window().size().to_logical(op.ui.window().scale_factor());
     op.dock.wins.borrow_mut()[0].size = (size.width, (size.height - 60.0).max(0.0));

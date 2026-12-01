@@ -1,18 +1,29 @@
 //! N32: the words of a PowerPoint file (.pptx and its kin), slide by slide, for editable text slides. Only the text
 //! comes over: pictures, shapes and layout stay behind, which is why pictures (`deck`) stay the usual way in.
 use quick_xml::{Reader, events::Event};
-use std::{collections::HashMap, io::Read, path::Path};
+use std::{collections::{HashMap, HashSet}, io::Read, path::Path};
 
 /// The most of one part that is read: slide XML is small.
 const MAX_PART: u64 = 16 << 20;
+/// All parts together inflate at most this much (a zip-bomb guard), and the words kept come to at most this much.
+/// Both are far more than any real talk; they stop a crafted file from running the computer out of memory.
+const BUDGET: u64 = 1 << 30;
+const MAX_WORDS: usize = 16 << 20;
+/// More slides than any real deck.
+const MAX_SLIDES: usize = 5000;
 pub const EXT: &[&str] = &["pptx", "ppsx", "potx", "pptm"];
 
 fn not_pptx() -> String { crate::tr!("Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures.") }
 
-fn part(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String> {
-    let mut s = String::new();
-    zip.by_name(name).ok()?.take(MAX_PART).read_to_string(&mut s).ok()?;
-    Some(s)
+fn too_big() -> String { crate::tr!("This file has more words than RustyPresenter can bring in. Add it as pictures instead.") }
+
+/// A part as text, counted against `budget`.
+fn part(zip: &mut zip::ZipArchive<std::fs::File>, name: &str, budget: &mut u64) -> Option<String> {
+    let mut bytes = Vec::new();
+    let read = zip.by_name(name).ok()?.take(MAX_PART.min(*budget)).read_to_end(&mut bytes);
+    *budget = budget.saturating_sub(bytes.len() as u64);
+    read.ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Each slide's words, in the order the presentation shows them: paragraphs on lines of their own. A slide with
@@ -21,11 +32,23 @@ pub fn slide_texts(path: &Path) -> Result<Vec<String>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| not_pptx())?;
     let names: Vec<String> = zip.file_names().filter_map(|n| n.ok().map(|n| n.into_owned())).collect();
-    let order = part(&mut zip, "ppt/presentation.xml").zip(part(&mut zip, "ppt/_rels/presentation.xml.rels"))
+    let mut budget = BUDGET;
+    let order = part(&mut zip, "ppt/presentation.xml", &mut budget).zip(part(&mut zip, "ppt/_rels/presentation.xml.rels", &mut budget))
         .map(|(p, r)| slide_order(&p, &r)).unwrap_or_default();
-    let order = if order.is_empty() { numbered(&names) } else { order };
+    let mut order = if order.is_empty() { numbered(&names) } else { order };
+    // A real deck lists each slide once; a crafted list can name one big part thousands of times.
+    let mut seen = HashSet::new();
+    order.retain(|name| seen.insert(name.clone()));
+    order.truncate(MAX_SLIDES);
     if order.is_empty() { return Err(not_pptx()) }
-    Ok(order.iter().map(|name| part(&mut zip, name).map(|x| words(&x)).unwrap_or_default()).collect())
+    let (mut out, mut kept) = (Vec::with_capacity(order.len()), 0);
+    for name in &order {
+        let text = part(&mut zip, name, &mut budget).map(|x| words(&x)).unwrap_or_default();
+        kept += text.len();
+        if budget == 0 || kept > MAX_WORDS { return Err(too_big()) }
+        out.push(text);
+    }
+    Ok(out)
 }
 
 /// `ppt/slides/slideN.xml` parts by number, for a file whose slide list cannot be read.
@@ -145,6 +168,27 @@ mod tests {
         assert_eq!(announcement_body(&slides), ("Welcome home\nCoffee & cake\nafter church\n\nAmen".to_string(), 1));
         std::fs::write(dir.join("old.ppt"), b"not a zip").unwrap();
         assert!(slide_texts(&dir.join("old.ppt")).unwrap_err().contains(".pptx"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A slide list that names one slide part many times reads it once: each read kept another copy of its words,
+    /// and a crafted file could run the computer out of memory that way.
+    #[test]
+    fn a_slide_listed_many_times_is_read_once() {
+        let dir = std::env::temp_dir().join(format!("v1-screens-pptx-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("repeats.pptx");
+        let ids: String = (0..1000).map(|i| format!(r#"<p:sldId id="{}" r:id="rId2"/>"#, 256 + i)).collect();
+        let pres = format!(r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>"#);
+        let rels = r#"<Relationships><Relationship Id="rId2" Target="slides/slide1.xml"/></Relationships>"#;
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for (name, body) in [("ppt/presentation.xml", pres.as_str()), ("ppt/_rels/presentation.xml.rels", rels), ("ppt/slides/slide1.xml", SLIDE)] {
+            z.start_file(name, o).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        assert_eq!(slide_texts(&path).unwrap(), vec![words(SLIDE)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -21,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 /// One destination's connection as its sender sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Link {
-    /// Connected and sending (its sender has held for `UP_AFTER`).
+    /// Connected and sending (its sender says it has sent to the destination, `sent_bytes`).
     pub up: bool,
     /// How often the sender fell behind and parts of the stream were skipped (`skipped`): the internet cannot keep
     /// up with this destination.
@@ -48,8 +49,12 @@ pub fn skipped(line: &str) -> bool {
     l.contains("circular buffer overrun") || l.contains("buffer overrun")
 }
 
-/// A sender that has run this long is connected and sending.
-const UP_AFTER: Duration = Duration::from_secs(4);
+/// From a line of a sender's progress (`-progress pipe:1`): how much it has sent to the destination so far, when
+/// the line says (`total_size=`; "N/A" is nothing yet). How long a sender has run says nothing: it looks at its
+/// feed for 3 s before it even dials, and a dial that fails can take far longer than that.
+pub fn sent_bytes(line: &str) -> Option<u64> {
+    line.strip_prefix("total_size=").map(|v| v.trim().parse().unwrap_or(0))
+}
 /// A sender that held this long starts its waits from the shortest again.
 const HELD: Duration = Duration::from_secs(30);
 
@@ -165,7 +170,8 @@ pub fn sender_args(port: u16, address: &str, light: Option<(&str, u32, u32)>, wa
     // Three seconds of looking at the feed before sending, not FFmpeg's five: a stream that comes back is back
     // sooner. Not less: a sender that joins in the middle must see a keyframe (one every 2 s) to learn the
     // picture's header, without which nothing can be sent (tried with one second: it never connected again).
-    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "warning", "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "3000000", "-probesize", "5000000",
+    // Its progress on its own output (`sent_bytes`), so it is called connected only once it really sends.
+    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "warning", "-nostats", "-progress", "pipe:1", "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "3000000", "-probesize", "5000000",
         "-i", &input].map(OsString::from).into();
     // Encoded again: lighter (its internet cannot keep up), or a picture of its own.
     let again = match (light, way.own) {
@@ -212,15 +218,31 @@ pub async fn keep_sending(ffmpeg: PathBuf, port: u16, address: String, all: Vec<
     let mut tries = 0;
     while !cancel.is_cancelled() {
         let began = Instant::now();
-        let mut connected = false;
+        // Set by this run's progress reader once the sender really sends to the destination.
+        let sending = Arc::new(AtomicBool::new(false));
         // This run of the sender: ended early by `cancel`, or to change how light the stream is.
         let run = cancel.child_token();
         let kbps = ladder.as_ref().map_or(0, |l| l.lock().unwrap_or_else(|e| e.into_inner()).kbps());
         let light = lighter.as_ref().map(|l| (l.encoder, kbps, l.fps));
         let mut cmd = tokio::process::Command::new(&ffmpeg);
-        cmd.args(sender_args(port, &address, light, &way)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        cmd.args(sender_args(port, &address, light, &way)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         match spawn_tree(cmd) {
             Ok(mut tree) => {
+                // Its progress, read to the end (an unread pipe would fill and stall the sender): connected once
+                // what it has sent grows past a first block, so the destination took the stream, not just the call.
+                let progress = tree.stdout().map(|out| {
+                    let (sending, links) = (sending.clone(), links.clone());
+                    tokio::spawn(async move {
+                        let mut lines = BufReader::new(out).lines();
+                        let mut before = 0;
+                        while let Ok(Some(l)) = lines.next_line().await {
+                            let Some(n) = sent_bytes(&l) else { continue };
+                            if before > 0 && n > before && !sending.swap(true, Ordering::SeqCst)
+                                && let Some(link) = links.lock().unwrap_or_else(|e| e.into_inner()).get_mut(index) { link.up = true }
+                            before = n;
+                        }
+                    })
+                });
                 if let Some(err) = tree.stderr() {
                     let (all, links, ladder, run) = (all.clone(), links.clone(), ladder.clone(), run.clone());
                     tokio::spawn(async move {
@@ -234,10 +256,11 @@ pub async fn keep_sending(ffmpeg: PathBuf, port: u16, address: String, all: Vec<
                         }
                     });
                 }
-                // A lighter stream goes back up after a long time without skips.
-                if let Some(ladder) = ladder.clone() && kbps > 0 {
+                // A lighter stream goes back up after a long time without skips. Only while this sender runs: one
+                // left behind would change the ladder later without starting anything again.
+                let rise = if let Some(ladder) = ladder.clone() && kbps > 0 {
                     let run = run.clone();
-                    tokio::spawn(async move {
+                    Some(tokio::spawn(async move {
                         loop {
                             tokio::select! {
                                 _ = run.cancelled() => break,
@@ -245,16 +268,15 @@ pub async fn keep_sending(ffmpeg: PathBuf, port: u16, address: String, all: Vec<
                             }
                             if ladder.lock().unwrap_or_else(|e| e.into_inner()).rise(Instant::now()) { run.cancel(); break }
                         }
-                    });
-                }
-                // Still running after `UP_AFTER`: it is connected. Then until it ends, or the stream is stopped
-                // (which kills it).
+                    }))
+                } else { None };
+                // Until it ends, or the stream is stopped (which kills it).
                 let forever = Duration::from_secs(u64::MAX / 4);
-                if tokio::time::timeout(UP_AFTER, tree.wait(forever, &run)).await.is_err() {
-                    connected = true;
-                    set(true);
-                    let _ = tree.wait(forever, &run).await;
-                }
+                let _ = tree.wait(forever, &run).await;
+                if let Some(h) = rise { h.abort() }
+                // Its last progress lines are read before it is called ended, so a late one cannot show it as
+                // connected again.
+                if let Some(mut h) = progress && tokio::time::timeout(Duration::from_secs(2), &mut h).await.is_err() { h.abort() }
             }
             Err(e) => eprintln!("stream {}: the sender could not start: {e}", index + 1),
         }
@@ -271,6 +293,7 @@ pub async fn keep_sending(ffmpeg: PathBuf, port: u16, address: String, all: Vec<
             tries = 0;
             continue;
         }
+        let connected = sending.load(Ordering::SeqCst);
         set(false);
         if cancel.is_cancelled() && connected { break }
         if let Some(l) = links.lock().unwrap_or_else(|e| e.into_inner()).get_mut(index) { l.failed = if connected { 0 } else { l.failed + 1 } }
@@ -369,6 +392,16 @@ mod tests {
         cancel.cancel();
         let _ = run.await;
         assert_eq!(links.lock().unwrap()[0], Link { up: false, skips: 0, failed: 1, kbps: 0, lightest: true, lowest_kbps: 0 });
+    }
+
+    #[test]
+    fn a_sender_is_connected_by_what_it_has_sent() {
+        assert_eq!(sent_bytes("total_size=1234"), Some(1234));
+        assert_eq!(sent_bytes("total_size=N/A"), Some(0));
+        assert_eq!(sent_bytes("total_size=0"), Some(0));
+        assert_eq!(sent_bytes("out_time_us=100"), None);
+        let a = s(sender_args(40123, "rtmp://a.rtmp.youtube.com/live2/key", None, &Way::default()));
+        assert!(a.windows(2).any(|w| w == ["-progress", "pipe:1"]), "{a:?}");
     }
 
     #[test]

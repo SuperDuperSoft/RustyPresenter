@@ -282,3 +282,26 @@ fn a_motion_step_shows_its_path_on_the_slide_with_handles_to_drag() {
     g(&op).invoke_undo();
     assert!((g(&op).get_path_bend_y() - (mid.1 - 15.0)).abs() < 0.01, "back to the arc as it was: {}", g(&op).get_path_bend_y());
 }
+
+#[test]
+fn esc_or_x_asks_before_unsaved_slides_are_thrown_away() {
+    let app = test_app();
+    let op = opened(&app);
+    open(&op, None);
+    op.ui.invoke_dialog_close();
+    assert_eq!(op.dialog(), None, "nothing changed: closes at once");
+    open(&op, None);
+    g(&op).invoke_add_text();
+    op.ui.invoke_dialog_close();
+    assert!(matches!(op.dialog(), Some(DialogKind::Design(_))), "still open");
+    assert_eq!(op.ui.get_ask().row_data(0).map(|a| a.text.to_string()).as_deref(), Some("Throw away the changes to these slides?"));
+    ask::answer(&op, false, String::new());
+    assert!(matches!(op.dialog(), Some(DialogKind::Design(_))), "Keep editing");
+    op.ui.invoke_dialog_close();
+    ask::answer(&op, true, String::new());
+    assert_eq!(op.dialog(), None);
+    // The next dialog closes at once: the editor's question went with it.
+    op.open_dialog(DialogKind::Usage);
+    op.ui.invoke_dialog_close();
+    assert_eq!(op.dialog(), None);
+}

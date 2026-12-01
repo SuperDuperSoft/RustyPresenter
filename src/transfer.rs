@@ -21,6 +21,8 @@ pub mod strings {
     pub fn clipboard_empty() -> String { tr!("The clipboard has no text. Copy the words first.") }
     pub fn not_saved(e: &str) -> String { tr!("Could not save: {error}", error = e) }
     pub fn copy_suffix(name: &str) -> String { tr!("{name} (imported)", name = name) }
+    pub fn pack_no_room() -> String { tr!("There is not enough room on this computer's drive to open that theme pack.") }
+    pub fn pack_damaged() -> String { tr!("This theme pack is damaged.") }
 }
 
 /// The theme pack's extension, without its dot.
@@ -30,6 +32,8 @@ const THEME_FORMAT: u32 = 1;
 const THEMES_JSON: &str = "themes.json";
 const ASSETS: &str = "assets/";
 const MAX_JSON: u64 = 16 << 20;
+/// What opening a theme pack leaves free on the drive, so saving, backups and recordings keep working (S24).
+const KEEP_FREE: u64 = 500 << 20;
 
 // ---------- From the clipboard ----------
 
@@ -193,8 +197,16 @@ pub fn read_pack(store: &crate::store::Store, path: &Path) -> Result<Vec<SavedTh
         if !is_asset_id(&a) { t.background = None; continue }
         if store.asset_path(&a).exists() { continue }
         let Ok(mut entry) = zip.by_name(&format!("{ASSETS}{a}")) else { t.background = None; continue };
+        // S24: the picture is written twice (a temporary copy, then the library), so refuse one the drive can't
+        // hold. A system that won't say how much is free lets it go ahead.
+        let size = entry.size();
+        let need = size.saturating_mul(2).saturating_add(KEEP_FREE);
+        if crate::platform::disk::free_space(&store.root).is_some_and(|free| free < need) { return Err(strings::pack_no_room()) }
         let tmp = store.tmp().join(format!("theme-{}", Uuid::new_v4()));
-        let copied = std::fs::File::create(&tmp).map_err(|e| e.to_string()).and_then(|mut out| std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string()));
+        // Never more than the size the pack gave: an entry that grows past it is damaged.
+        let copied = std::fs::File::create(&tmp).map_err(|e| e.to_string())
+            .and_then(|mut out| std::io::copy(&mut (&mut entry).take(size.saturating_add(1)), &mut out).map_err(|e| e.to_string()))
+            .and_then(|n| if n > size { Err(strings::pack_damaged()) } else { Ok(n) });
         let ext = a.split_once('.').map_or("bin", |(_, e)| e);
         let stored = copied.and_then(|_| store.import_file(&tmp, ext).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&tmp);
@@ -210,6 +222,9 @@ pub fn read_pack(store: &crate::store::Store, path: &Path) -> Result<Vec<SavedTh
 pub fn merge_themes(data: &mut Data, themes: Vec<SavedTheme>) -> usize {
     let mut added = 0;
     for mut t in themes {
+        // S5/S13: made safe as a service file's themes are, before the "already here" check so a theme still matches its twin.
+        crate::bundle::clamp_incoming(&mut t.style);
+        crate::bundle::safe_background(&mut t.background, data);
         if data.themes.iter().any(|x| x.style == t.style && x.background == t.background && x.name == t.name) { continue }
         if data.themes.iter().any(|x| x.id == t.id) || t.id == crate::theme::STANDARD_ID { t.id = Uuid::new_v4() }
         if data.themes.iter().any(|x| x.name == t.name) { t.name = strings::copy_suffix(&t.name) }
@@ -398,6 +413,17 @@ mod tests {
         std::fs::write(d.join("x.rpthemes"), b"nope").unwrap();
         assert_eq!(read_pack(&other.store, &d.join("x.rpthemes")).unwrap_err(), strings::not_a_theme_pack());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// S5/S13: an imported theme can't bring a screen-capture camera, and its sizes come into range (0 stays 0).
+    #[test]
+    fn imported_themes_are_made_safe() {
+        let style = crate::theme::Theme { size: 0, scripture_size: 9_999, ..Default::default() };
+        let cam = Some(crate::model::Background::Camera { device: "av://gdigrab:desktop".into(), dim: 0 });
+        let mut data = Data::default();
+        assert_eq!(merge_themes(&mut data, vec![SavedTheme { id: Uuid::new_v4(), name: "Screen".into(), style, background: cam }]), 1);
+        assert_eq!(data.themes[0].background, None);
+        assert_eq!((data.themes[0].style.size, data.themes[0].style.scripture_size), (0, 200));
     }
 
     #[tokio::test]

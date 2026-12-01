@@ -560,3 +560,43 @@ fn charts_made_by_real_powerpoint_are_drawn() {
     assert_eq!(bars(&c.slides[2]), 4, "{w:?}");
     assert!(w.iter().any(|t| t.starts_with("■ 1st Qtr 58.6%")), "{w:?}");
 }
+
+/// A picture on the master shows on every slide, but is read from the file and put in the store once: repeats used
+/// up the import's budget, and the later slides of a big deck then lost their layout.
+#[test]
+fn a_masters_picture_is_read_and_stored_once() {
+    let slides: Vec<(String, Vec<(&str, &str, &str)>)> = (0..3).map(|_| (slide_xml("", ""), vec![])).collect();
+    let (c, stored) = run(pptx(&slides, &[0, 1, 2], (12_192_000, 6_858_000)));
+    assert_eq!(stored.len(), 1, "the logo once");
+    assert_eq!(c.slides.len(), 3);
+    for d in &c.slides {
+        assert!(d.objects.iter().any(|o| matches!(&o.kind, ObjKind::Picture { asset, .. } if asset == &stored[0].0)), "every slide shows the logo");
+    }
+}
+
+/// An editable slide set holds MAX_SLIDES; the rest are counted for the job's note, and nothing of theirs is stored.
+#[test]
+fn slides_past_the_limit_are_counted_not_converted() {
+    let n = MAX_SLIDES + 3;
+    let slides: Vec<(String, Vec<(&str, &str, &str)>)> = (0..n).map(|_| (slide_xml("", ""), vec![])).collect();
+    let order: Vec<usize> = (0..n).collect();
+    let (c, _) = run(pptx(&slides, &order, (12_192_000, 6_858_000)));
+    assert_eq!((c.slides.len(), c.left_out), (MAX_SLIDES, 3));
+}
+
+#[test]
+fn the_job_note_says_both_what_was_left_out_and_what_was_lost() {
+    assert_eq!(notes_of(0, None), None);
+    assert_eq!(notes_of(0, Some("lost".into())), Some("lost".into()));
+    assert_eq!(notes_of(3, None), Some(left_out_note(MAX_SLIDES + 3)));
+    assert_eq!(notes_of(3, Some("lost".into())), Some(format!("{} lost", left_out_note(MAX_SLIDES + 3))));
+}
+
+/// A crafted slide nested a hundred thousand levels deep comes in empty instead of overflowing the stack.
+#[test]
+fn deeply_nested_shapes_do_not_crash_the_import() {
+    let n = 100_000;
+    let deep = format!("{}{}", "<a:AlternateContent><a:Fallback>".repeat(n), "</a:Fallback></a:AlternateContent>".repeat(n));
+    let (c, _) = run(pptx(&[(slide_xml(&deep, ""), vec![])], &[0], (12_192_000, 6_858_000)));
+    assert_eq!(c.slides.len(), 1);
+}

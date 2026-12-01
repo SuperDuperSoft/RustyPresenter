@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 let T = {};
 const t = en => T[en] || en;
 let es = null, version = -1;
+// What each box on screen was drawn from (by place in the list): a box that has not changed is kept as it is,
+// so a clock ticking each second does not rebuild every box and ask for the slide pictures again.
+let drawnKeys = [];
 
 async function loadWords() {
   const r = await fetch('/i18n.json').catch(() => null);
@@ -51,7 +54,18 @@ function draw(v) {
   document.body.style.background = v.background;
   $('screen').style.background = v.background;
   const host = $('cells');
-  host.replaceChildren(...v.cells.map(c => cell(c, v.version)));
+  // A picture's key holds the live version too, so a slide change still asks for the new picture.
+  const keys = v.cells.map(c => JSON.stringify(c) + (c.kind === 'picture' ? '|' + v.version : ''));
+  const fresh = [];
+  keys.forEach((k, i) => {
+    const old = host.children[i];
+    if (old && drawnKeys[i] === k) return;
+    const el = cell(v.cells[i], v.version);
+    if (old) old.replaceWith(el); else host.append(el);
+    fresh.push(el);
+  });
+  while (host.children.length > keys.length) host.lastElementChild.remove();
+  drawnKeys = keys;
   // 1.3: "Auto: following — Chorus 2" while the song follows the singers.
   const f = $('follow');
   f.textContent = v.follow || '';
@@ -59,7 +73,8 @@ function draw(v) {
   const b = $('banner');
   b.textContent = v.banner || '';
   b.style.display = v.banner ? 'flex' : 'none';
-  requestAnimationFrame(fitAll);
+  // Only the new boxes are fitted; the others keep the size they were given.
+  if (fresh.length) requestAnimationFrame(() => fresh.forEach(el => { spaceChords(el); fitWords(el.querySelectorAll('.words')); }));
 }
 
 function cell(c, ver) {
@@ -74,8 +89,8 @@ function cell(c, ver) {
   if (c.caption) { const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = c.caption; cap.style.textAlign = c.align; el.append(cap); }
   if (c.kind === 'picture') {
     const img = document.createElement('img');
-    // The live slide or the next one, drawn by the computer; asked again when the slide changes.
-    img.src = '/stage-view/' + (c.src === 'live' ? 'live' : 'next') + '.jpg?w=640&v=' + ver;
+    // The live slide or the next one, drawn by the computer; asked again when the slide or how it looks changes.
+    img.src = '/stage-view/' + (c.src === 'live' ? 'live' : 'next') + '.jpg?w=640&v=' + ver + '&k=' + encodeURIComponent(c.key || '');
     img.alt = '';
     el.append(img);
     return el;
@@ -152,8 +167,8 @@ const FLOOR = 1.2;
 // does, on down in 0.2 % steps to FLOOR, so long words (notes) are made smaller rather than cut off.
 // Chords inside one word never run into each other: a chord that would start before the one before it ends moves
 // right, and the word's item makes room after it. In em, so it scales with the size `fitAll` picks.
-function spaceChords() {
-  for (const it of document.querySelectorAll('.sheet .ci')) {
+function spaceChords(root = document) {
+  for (const it of root.querySelectorAll('.sheet .ci')) {
     const bs = [...it.querySelectorAll('.ch')];
     if (bs.length < 2 || !it.querySelector('.ch.in')) continue;
     let end = null, last = 0;
@@ -171,8 +186,12 @@ function spaceChords() {
 
 function fitAll() {
   spaceChords();
+  fitWords(document.querySelectorAll('.words'));
+}
+
+function fitWords(boxes) {
   const over = w => w.scrollHeight > w.clientHeight + 1 || w.scrollWidth > w.clientWidth + 1;
-  for (const w of document.querySelectorAll('.words')) {
+  for (const w of boxes) {
     const max = +w.dataset.max, min = +w.dataset.min;
     let s = max;
     w.style.fontSize = s + 'cqh';

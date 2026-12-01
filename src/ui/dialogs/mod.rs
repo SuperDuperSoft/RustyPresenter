@@ -232,6 +232,8 @@ impl DialogKind {
 pub struct DialogHooks {
     pub(crate) on_close: Option<Box<dyn FnOnce(&Rc<Operator>)>>,
     pub(crate) refresh: Option<Rc<dyn Fn(&Rc<Operator>)>>,
+    /// Asked instead of closing when the person closes the dialog (Esc or X): an editor asks "discard?" first.
+    pub(crate) close_request: Option<Rc<dyn Fn(&Rc<Operator>)>>,
     pub(crate) asks: Vec<ask::Ask>,
     /// Run once on the first full read started after they were asked for, whatever the dialog (`on_next_read`):
     /// the newest read number when each was asked for, and what to run.
@@ -250,7 +252,7 @@ impl Operator {
             let mut st = self.state.borrow_mut();
             st.dialog = Some(kind);
             st.fill = None;
-            (st.dialogs.on_close.take(), st.dialogs.refresh.take(), std::mem::take(&mut st.dialogs.next_read))
+            (st.dialogs.on_close.take(), st.dialogs.refresh.take(), std::mem::take(&mut st.dialogs.next_read), st.dialogs.close_request.take())
         };
         drop(old);
         self.ui.set_dialog_title(title.into());
@@ -268,7 +270,7 @@ impl Operator {
         let (was, on_close, refresh) = {
             let mut st = self.state.borrow_mut();
             st.fill = None;
-            (st.dialog.take(), st.dialogs.on_close.take(), (st.dialogs.refresh.take(), std::mem::take(&mut st.dialogs.next_read)))
+            (st.dialog.take(), st.dialogs.on_close.take(), (st.dialogs.refresh.take(), std::mem::take(&mut st.dialogs.next_read), st.dialogs.close_request.take()))
         };
         drop(refresh);
         if was.is_none() { return }
@@ -282,6 +284,23 @@ impl Operator {
     pub fn on_dialog_close(&self, hook: impl FnOnce(&Rc<Operator>) + 'static) {
         let mut st = self.state.borrow_mut();
         if st.dialog.is_some() { st.dialogs.on_close = Some(Box::new(hook)); }
+    }
+
+    /// Runs `ask` instead of closing when the person closes the open dialog with Esc or X (an editor with unsaved
+    /// changes asks first, then calls `close_dialog` itself). `close_dialog` from code still closes at once.
+    pub fn on_dialog_close_request(&self, ask: impl Fn(&Rc<Operator>) + 'static) {
+        let mut st = self.state.borrow_mut();
+        if st.dialog.is_some() { st.dialogs.close_request = Some(Rc::new(ask)); }
+    }
+
+    /// Esc or X on the dialog: its close request when it set one, else it closes.
+    pub(crate) fn request_dialog_close(self: &Rc<Self>) {
+        // Taken out of the borrow first: the request asks a question and may close the dialog, which borrow again.
+        let ask = self.state.borrow().dialogs.close_request.clone();
+        match ask {
+            Some(ask) => ask(self),
+            None => self.close_dialog(),
+        }
     }
 
     /// Redraws the open dialog after each `Data` or conversion update (the web `dialogRefresh`). Only Add, Screens
@@ -356,7 +375,7 @@ impl Operator {
 /// Connects the dialog layer's callbacks. They hold a `Weak`, so the window does not keep itself alive.
 pub(crate) fn wire(op: &Rc<Operator>) {
     let me: Weak<Operator> = Rc::downgrade(op);
-    op.ui.on_dialog_close(move || if let Some(op) = me.upgrade() { op.close_dialog() });
+    op.ui.on_dialog_close(move || if let Some(op) = me.upgrade() { op.request_dialog_close() });
     let me: Weak<Operator> = Rc::downgrade(op);
     op.ui.on_ask_answer(move |ok, text| if let Some(op) = me.upgrade() { ask::answer(&op, ok, text.into()) });
     let me = Rc::downgrade(op);

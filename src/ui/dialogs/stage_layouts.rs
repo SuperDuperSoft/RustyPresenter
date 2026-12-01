@@ -435,6 +435,8 @@ pub fn open(op: &Rc<Operator>) {
     g.set_box_text("".into());
     show(&g, &ed.borrow());
     connect(op, &ed);
+    // Esc or X asks first, as Cancel does, when something changed.
+    op.on_dialog_close_request(move |op| cancel(op, &ed));
 }
 
 /// Runs `f` on the editor, then redraws.

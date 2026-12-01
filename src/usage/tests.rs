@@ -71,6 +71,57 @@ fn session_survives_restart() {
     assert_eq!(usage.log().entries.len(), 1, "the session comes from the saved log");
 }
 
+fn broken_copies(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root).unwrap().filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("usage.broken-")).collect()
+}
+
+#[test]
+fn damaged_log_is_set_aside_before_the_first_save() {
+    let root = std::env::temp_dir().join(format!("rp-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let garbage = b"{\"enabled\": true, \"entries\": [ {\"id\": ".to_vec();
+    std::fs::write(root.join("usage.json"), &garbage).unwrap();
+    let usage = Usage::open(&root);
+    usage.hit(entry(Uuid::new_v4(), Uuid::new_v4(), Utc::now()));
+    usage.flush();
+    let kept = broken_copies(&root);
+    assert_eq!(kept.len(), 1, "the damaged file is kept");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), garbage, "with its original bytes");
+    assert_eq!(usage.log().entries.len(), 1, "logging still works");
+    let said = usage.take_notice().expect("the operator is told");
+    assert!(said.contains(&*kept[0].file_name().unwrap().to_string_lossy()), "{said}");
+    assert_eq!(usage.take_notice(), None, "once");
+}
+
+#[test]
+fn one_bad_entry_does_not_lose_the_others() {
+    let root = std::env::temp_dir().join(format!("rp-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    // Whole seconds: the log keeps times to the second.
+    let good = entry(Uuid::new_v4(), Uuid::new_v4(), chrono::SubsecRound::trunc_subsecs(Utc::now(), 0));
+    let mut bad = serde_json::to_value(&good).unwrap();
+    bad["local_date"] = serde_json::Value::String("not a date".into());
+    let file = serde_json::json!({ "enabled": false, "entries": [good.clone(), bad] });
+    std::fs::write(root.join("usage.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+    let usage = Usage::open(&root);
+    assert_eq!(usage.log().entries, vec![good], "the good entry is kept");
+    assert!(!usage.enabled(), "the setting is kept");
+    assert_eq!(broken_copies(&root).len(), 1, "the original is set aside");
+}
+
+#[test]
+fn missing_log_is_empty_and_saves() {
+    let root = std::env::temp_dir().join(format!("rp-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let usage = Usage::open(&root);
+    assert!(usage.log().entries.is_empty());
+    usage.edit(|l| l.reported_through = Some(day(2026, 1, 1))).unwrap();
+    assert!(root.join("usage.json").exists());
+    assert!(broken_copies(&root).is_empty());
+    assert_eq!(usage.take_notice(), None, "nothing to tell");
+}
+
 // ---- what counts (through the app) ----
 
 fn app_with_song(ccli: &str) -> (Arc<App>, Uuid, Uuid) {

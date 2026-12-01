@@ -496,13 +496,22 @@ pub struct ScreenWindow { pub key: String, pub target: ScreenTarget, pub size: (
 /// Which screens exist and where they show.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
-pub struct ScreenSetup { pub audience: ScreenGroup, pub stage: ScreenGroup }
+pub struct ScreenSetup {
+    pub audience: ScreenGroup,
+    pub stage: ScreenGroup,
+    /// While the audience screen is shown in a window on this computer (`screens/room_window`): the first audience
+    /// screen's id, where it went before and whether the group was on, so unticking puts it back. Saved, so closing
+    /// and reopening the operator window in between still puts it back; never restored on its own at start-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_before_window: Option<(Uuid, ScreenTarget, bool)>,
+}
 
 impl Default for ScreenSetup {
     fn default() -> Self {
         Self {
             audience: ScreenGroup { on: false, screens: vec![Screen::new(Uuid::from_u128(1), "Audience screen")] },
             stage: ScreenGroup { on: false, screens: vec![Screen::new(Uuid::from_u128(2), "Stage screen")] },
+            audience_before_window: None,
         }
     }
 }
@@ -949,6 +958,9 @@ impl Data {
         for i in self.services.iter_mut().flat_map(|s| &mut s.items) {
             if let ItemKind::Design { slides, .. } = &mut i.kind { for d in slides { changed |= d.sanitise() } }
         }
+        // S13: a hand-edited text size too big or too small to fit; 0 (the default size) is left alone.
+        changed |= clamp_text_sizes(&mut self.settings.theme);
+        for t in &mut self.themes { changed |= clamp_text_sizes(&mut t.style) }
         // FEAT-2: the built-in timers and messages, once.
         changed |= crate::automation::seed(&mut self.automation);
         // November 17, 2026 (one word for each thing): screens still named as older versions named them.
@@ -993,13 +1005,41 @@ impl Data {
         }
         set.extend(crate::theme::assets::referenced(&self.themes, &self.backgrounds, &self.overlays));
         for t in &self.templates { for i in &t.items { if let Some(b) = &i.background { bg(b, &mut set); } } }
+        // Walk-in music songs: often in no service, but cleaning up or a backup must never leave them out.
+        set.extend(self.automation.music.tracks.iter().filter(|t| !t.asset.is_empty()).map(|t| t.asset.clone()));
         set
     }
+}
+
+/// S13: a theme's text sizes kept to 24–200 px, as the item's own size is, so a hand-edited size cannot stall the
+/// slide renderer. 0 (the default size) is left alone. True when one changed.
+fn clamp_text_sizes(t: &mut Theme) -> bool {
+    let mut changed = false;
+    for size in [&mut t.size, &mut t.scripture_size] {
+        let kept = if *size == 0 { 0 } else { (*size).clamp(24, 200) };
+        if kept != *size { *size = kept; changed = true }
+    }
+    changed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_load_keeps_theme_text_sizes_in_range_once() {
+        let mut d = Data::default();
+        d.settings.theme.size = 4_000_000_000;
+        d.settings.theme.scripture_size = 0;
+        let mut style = Theme { size: 10, scripture_size: 64, ..Theme::default() };
+        style.weight = 900;
+        d.themes.push(crate::theme::SavedTheme { id: Uuid::new_v4(), name: "T".into(), style, background: None });
+        assert!(d.after_load());
+        assert_eq!((d.settings.theme.size, d.settings.theme.scripture_size), (200, 0), "0 is the default size");
+        let t = &d.themes.last().unwrap().style;
+        assert_eq!((t.size, t.scripture_size, t.weight), (24, 64, 900), "the weight is left alone");
+        assert!(!d.after_load(), "once");
+    }
 
     #[test]
     fn bible_history_keeps_the_last_ten_newest_first_once_each() {
@@ -1272,6 +1312,13 @@ mod feat1_tests {
             background: Some(Background::Gradient { from: "#000".into(), to: "#fff".into(), angle: 90, dim: 0 }), notes: String::new(), theme: None });
         let set = d.referenced_assets();
         for a in ["t.png", "b.mp4", "o.png"] { assert!(set.contains(a), "{a}"); }
+    }
+
+    #[test]
+    fn referenced_assets_include_walk_in_music() {
+        let mut d = Data::default();
+        d.automation.music.tracks.push(crate::automation::music::Track { id: Uuid::new_v4(), asset: "song.mp3".into(), title: "Song".into(), duration: None });
+        assert!(d.referenced_assets().contains("song.mp3"));
     }
 }
 

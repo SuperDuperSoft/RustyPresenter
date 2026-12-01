@@ -1,0 +1,8 @@
+# The workflows pin each outside action to a commit (a tag or branch can be moved to other code). This opens a pull
+# request once a month when one of them has a newer release, so the pins do not silently go stale.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

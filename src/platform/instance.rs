@@ -51,8 +51,17 @@ pub fn focus_running(port: u16) -> Result<(), String> {
         body.len()
     );
     let answer = ask(port, &req).map_err(|_| taken_message(port))?;
-    let ok = answer.starts_with("HTTP/1.1 2") || ours_not_ready().iter().any(|t| answer.contains(t.as_str()));
+    let ok = ours_came_forward(&answer) || ours_not_ready().iter().any(|t| answer.contains(t.as_str()));
     if ok { Ok(()) } else { Err(taken_message(port)) }
+}
+
+/// Whether `answer` is our own "done" to `display/open`: a 2xx with the JSON body `{}`. Any 2xx is not enough: a
+/// program that says OK to every request would be taken for us, and the app would quietly not start.
+fn ours_came_forward(answer: &str) -> bool {
+    let Some((head, body)) = answer.split_once("\r\n\r\n") else { return false };
+    let json = head.lines().skip(1).any(|line| line.split_once(':').is_some_and(|(name, value)|
+        name.trim().eq_ignore_ascii_case("content-type") && value.trim().to_ascii_lowercase().starts_with("application/json")));
+    head.starts_with("HTTP/1.1 2") && json && body.trim() == "{}"
 }
 
 /// What the port answers. A program that accepts and never answers runs out the read timeout.
@@ -89,8 +98,17 @@ mod tests {
 
     #[test]
     fn our_answer_means_running() {
-        let port = answers("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}");
+        let port = answers("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
         assert!(matches!(bind(port, false), Bind::Running));
+    }
+
+    /// A program that says OK to anything is not us: the volunteer must get the "port in use" message, not nothing.
+    #[test]
+    fn another_server_saying_ok_is_taken() {
+        let port = answers("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 11\r\n\r\n<html></html>");
+        assert!(matches!(bind(port, false), Bind::Taken));
+        let port = answers("HTTP/1.1 204 No Content\r\n\r\n");
+        assert!(matches!(bind(port, false), Bind::Taken));
     }
 
     /// The first copy has the port before its windows exist. Double-clicking twice must not say "another program".
@@ -123,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_normal_start_does_not_wait_for_the_port() {
-        let port = answers("HTTP/1.1 200 OK\r\n\r\n{}");
+        let port = answers("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{}");
         let t = Instant::now();
         bind(port, false);
         assert!(t.elapsed() < Duration::from_secs(1));

@@ -23,7 +23,8 @@ struct Added { id: Uuid, #[serde(default)] toast: Option<String> }
 /// Enter in the Bible box (`operator.js:325-336`): look the passage up, add it after the live item (or at the end),
 /// clear the box, give the keys back, and select and arm the new item. A failure is an error toast with the core's
 /// text, and the box keeps what was typed. Nothing happens while a dialog or question is open over the box. Words
-/// that are not a reference open Find a verse instead.
+/// that are not a reference open Find a verse instead. A second Enter on the same reference while it is still being
+/// looked up does nothing, so an online Bible's wait never adds the passage twice.
 pub fn submit(op: &Rc<Operator>, reference: String) {
     let reference = reference.trim().to_string();
     if reference.is_empty() || op.covered() { return }
@@ -31,20 +32,45 @@ pub fn submit(op: &Rc<Operator>, reference: String) {
     if crate::scripture::input::classify_bible_input(&reference) == crate::scripture::input::BibleInput::Words {
         return crate::ui::dialogs::find_verse::open(op, &reference);
     }
+    if op.state.borrow().bible_busy.as_deref() == Some(reference.as_str()) { return }
+    // Set before the call: in tests the answer comes back inside it.
+    op.state.borrow_mut().bible_busy = Some(reference.clone());
+    let busy = Busy { op: Rc::downgrade(op), reference: reference.clone() };
     let translation = op.state.borrow().snap.as_ref().map(|s| s.translation.clone()).unwrap_or_else(|| "KJV".into());
     let me = Rc::downgrade(op);
     op.ops.call::<Found>("bible/lookup", json!({ "reference": reference, "translation": translation }), move |r| {
         let Some(op) = me.upgrade() else { return };
         match r {
-            Ok(found) => add(&op, found),
+            Ok(found) => add_typed(&op, found, Some(busy)),
             Err(e) => op.toast(&e, true),
         }
     });
 }
 
+/// Marks the Bible box's lookup as running until it is dropped: when the passage is in, when a step fails, or when
+/// an answer is never delivered, so the box is never left refusing Enter.
+struct Busy { op: Weak<Operator>, reference: String }
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let Some(op) = self.op.upgrade() else { return };
+        let Ok(mut st) = op.state.try_borrow_mut() else { return };
+        if st.bible_busy.as_deref() == Some(self.reference.as_str()) { st.bible_busy = None }
+    }
+}
+
+/// Whether the Bible box still holds the reference that was sent, so clearing it loses nothing the operator typed
+/// while the passage was looked up.
+fn box_unchanged(sent: &str, in_box: &str) -> bool { in_box.trim() == sent }
+
 /// The second half of `submit`: the passage goes in with the translation the core returned, not the chip state
-/// (`operator.js:330`).
-pub(crate) fn add(op: &Rc<Operator>, found: Found) {
+/// (`operator.js:330`). Find a verse and Verse ‹ › come here too.
+pub(crate) fn add(op: &Rc<Operator>, found: Found) { add_typed(op, found, None) }
+
+/// `add`, for a reference typed in the box (`typed`) or not (`None`). The box is cleared and the keys given back only
+/// when it still holds what was typed: the operator may already be typing the next reference, and with the keys back
+/// on the window that typing would move the live slides.
+fn add_typed(op: &Rc<Operator>, found: Found, typed: Option<Busy>) {
     let live_item = op.live_item();
     let position = op.state.borrow().snap.as_ref().and_then(|s| view::insert_position(&s.items, live_item));
     let Found { label, verses, translation } = found;
@@ -54,10 +80,14 @@ pub(crate) fn add(op: &Rc<Operator>, found: Found) {
         let Some(op) = me.upgrade() else { return };
         match r {
             Ok(Added { id, toast }) => {
-                op.ui.set_bible_text("".into());
-                // Only the box gives up the keyboard (the web's `input.blur()`): a dialog or question opened while
-                // the lookup ran keeps it.
-                if !op.covered() { op.ui.invoke_focus_keys() }
+                let done_typing = typed.as_ref().is_none_or(|t| box_unchanged(&t.reference, &op.ui.get_bible_text()));
+                drop(typed);
+                if done_typing {
+                    op.ui.set_bible_text("".into());
+                    // Only the box gives up the keyboard (the web's `input.blur()`): a dialog or question opened
+                    // while the lookup ran keeps it.
+                    if !op.covered() { op.ui.invoke_focus_keys() }
+                }
                 {
                     let mut st = op.state.borrow_mut();
                     st.selected = Some(id);
@@ -593,5 +623,35 @@ mod tests {
         submit(&op, "   ".into());
         assert!(ids(&app).is_empty());
         assert!(op.state.borrow().toasts.is_empty());
+    }
+
+    #[test]
+    fn a_second_enter_while_the_passage_is_looked_up_adds_it_once() {
+        let app = test_app();
+        let op = opened(&app);
+        // The first Enter's lookup is still running (an online Bible).
+        op.state.borrow_mut().bible_busy = Some("John 3:16".into());
+        submit(&op, " John 3:16 ".into());
+        assert!(ids(&app).is_empty(), "the repeat is not added");
+        submit(&op, "Psalm 23:1".into());
+        assert_eq!(ids(&app).len(), 1, "another reference still goes in");
+    }
+
+    #[test]
+    fn the_box_is_cleared_only_when_it_still_holds_the_reference() {
+        assert!(box_unchanged("John 3:16", "John 3:16"));
+        assert!(box_unchanged("John 3:16", "  John 3:16 "));
+        assert!(!box_unchanged("John 3:16", "Rom 8"), "the next reference being typed is kept");
+        assert!(!box_unchanged("John 3:16", ""));
+    }
+
+    #[test]
+    fn the_busy_mark_is_gone_once_the_passage_is_in() {
+        let app = test_app();
+        let op = opened(&app);
+        type_and_enter(&op, "John 3:16");
+        assert_eq!(op.state.borrow().bible_busy, None);
+        type_and_enter(&op, "John 3:16");
+        assert_eq!(ids(&app).len(), 2, "the same reference can be added again afterwards");
     }
 }

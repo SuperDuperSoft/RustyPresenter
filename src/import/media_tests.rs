@@ -76,6 +76,18 @@ async fn the_upgrade_is_saved_at_start() {
     assert_eq!(app.store.load().unwrap().media[0].status, MediaStatus::Ready);
 }
 
+/// With nothing old in the library, start-up only reads it: saving the whole library slowed every start.
+#[tokio::test]
+async fn nothing_is_saved_at_start_when_nothing_is_old() {
+    let app = test_app();
+    let mut video = entry(MediaKind::Video, "a.mp4", MediaStatus::Ready);
+    video.thumb = Some("t.jpg".into());
+    app.data().media.push(video);
+    let _ = std::fs::remove_file(app.store.data_path());
+    at_start(&app, None, &tokio::runtime::Handle::current());
+    assert!(!app.store.data_path().exists(), "the library was not written again");
+}
+
 #[test]
 fn old_data_json_without_new_fields_loads() {
     let old = r#"{"id":"00000000-0000-0000-0000-000000000000","name":"Old","kind":"video","asset":"a.avi","status":{"state":"unconverted","reason":"r"}}"#;

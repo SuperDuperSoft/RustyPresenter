@@ -69,6 +69,29 @@ fn vocab_with_a_duplicate_key_still_reads() {
     assert!(load(Path::new("/no/such/model")).is_err());
 }
 
+#[test]
+fn a_damaged_vocab_or_config_is_an_error_not_a_crash() {
+    // An id far past any real model's would size the list from it (all the memory there is), and the largest
+    // one would wrap to an empty list and index past it.
+    assert!(read_vocab(r#"{"<pad>": 0, "a": 4000000000000}"#, 32).is_err());
+    assert!(read_vocab(&format!(r#"{{"<pad>": 0, "a": {}}}"#, usize::MAX), 32).is_err());
+    assert!(read_vocab(r#"{"<pad>": 0}"#, MAX_VOCAB + 1).is_err());
+    assert_eq!(read_vocab(r#"{"<pad>": 0, "a": 1}"#, 3).unwrap(), ["<pad>", "a", "<unk>"]);
+    let vm = VarMap::new();
+    let vb = || VarBuilder::from_varmap(&vm, DType::F32, &Device::Cpu);
+    let broken: [fn(&mut Config); 4] = [
+        |c| c.conv_stride[3] = 0,
+        |c| c.num_hidden_layers = usize::MAX,
+        |c| c.vocab_size = usize::MAX,
+        |c| c.pad_token_id = 32,
+    ];
+    for f in broken {
+        let mut cfg = tiny(false);
+        f(&mut cfg);
+        assert!(Wav2Vec2::new(&cfg, vb()).is_err(), "{cfg:?}");
+    }
+}
+
 /// The real base model's size, with random weights: how fast it hears 3 s here.
 /// `RP_TIMEOUT=900 /root/bin/rpcargo test --offline --lib follow::model::tests::base_model_speed -- --ignored --nocapture`
 #[test]

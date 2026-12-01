@@ -96,6 +96,10 @@ impl Wav2Vec2 {
         let bad = |what: &str| candle_core::Error::Msg(format!("unsupported wav2vec2 config: {what}"));
         let n = cfg.conv_dim.len();
         if n == 0 || cfg.conv_kernel.len() != n || cfg.conv_stride.len() != n { return Err(bad("conv layers")) }
+        // A damaged config.json must fail here, not take all the memory or divide by nothing deeper in.
+        if n > 16 || cfg.conv_dim.iter().chain(&cfg.conv_kernel).chain(&cfg.conv_stride).any(|&x| x == 0) { return Err(bad("conv layers")) }
+        if cfg.num_hidden_layers > 48 { return Err(bad("hidden layers")) }
+        if cfg.vocab_size == 0 || cfg.vocab_size > MAX_VOCAB || cfg.pad_token_id >= cfg.vocab_size { return Err(bad("vocab_size")) }
         if cfg.num_attention_heads == 0 || cfg.hidden_size % cfg.num_attention_heads != 0 { return Err(bad("attention heads")) }
         if cfg.num_conv_pos_embedding_groups == 0 || cfg.hidden_size % cfg.num_conv_pos_embedding_groups != 0 { return Err(bad("position groups")) }
         let layer_mode = match cfg.feat_extract_norm.as_str() { "group" => false, "layer" => true, _ => return Err(bad("feat_extract_norm")) };
@@ -204,11 +208,17 @@ impl Wav2Vec2 {
 /// A loaded model with its tokens: the ear's `Acoustic`.
 pub struct Ctc { net: Wav2Vec2, vocab: Vec<String>, units: Units, blank: usize }
 
+/// The most tokens a model may have. The real ones have 32 (letters) and a few hundred (phonemes); a file that
+/// says more is damaged, and sizing a list from it could take all the memory there is.
+pub const MAX_VOCAB: usize = 4096;
+
 /// The tokens in id order from `vocab.json` (`{"<pad>": 0, …}`); an id with no token (a duplicate key in the
 /// file) is `<unk>`.
 pub fn read_vocab(json: &str, size: usize) -> Result<Vec<String>, String> {
     let map: HashMap<String, usize> = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let mut v = vec!["<unk>".to_string(); size.max(map.values().max().map_or(0, |m| m + 1))];
+    let top = map.values().max().copied().unwrap_or(0);
+    if size > MAX_VOCAB || top >= MAX_VOCAB { return Err(format!("more than {MAX_VOCAB} tokens")) }
+    let mut v = vec!["<unk>".to_string(); size.max(top + 1)];
     for (t, i) in map { v[i] = t }
     Ok(v)
 }

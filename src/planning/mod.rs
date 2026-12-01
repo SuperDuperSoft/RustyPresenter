@@ -4,6 +4,7 @@
 pub mod strings;
 pub mod actions;
 
+use crate::automation::Automation;
 use crate::model::{BlankKind, DateOrder, ItemKind, Paper, Service, ServiceItem, ServiceTemplate, Settings};
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use uuid::Uuid;
@@ -238,6 +239,39 @@ pub fn template_from_service(service: &Service, name: &str) -> ServiceTemplate {
 pub fn service_from_template(t: &ServiceTemplate, name: &str, date: NaiveDate) -> Service {
     let items = t.items.iter().map(|i| ServiceItem { id: Uuid::new_v4(), ..i.clone() }).collect();
     Service { id: Uuid::new_v4(), name: name.to_string(), items, date: Some(date), template: Some(t.id), theme: None }
+}
+
+/// The parts of a copy that keep their automation settings: `(original's id, copy's id, same slides)` for each part,
+/// in order. A part that is a blank in the copy keeps nothing: a blank has no slides, and filling it keeps its id, so
+/// old settings would land on whatever is chosen. A song whose order was dropped (Copy last week) has other slides,
+/// so its slide actions, kept by slide number, would fire on the wrong slides.
+pub fn carried(from: &[ServiceItem], to: &[ServiceItem]) -> Vec<(Uuid, Uuid, bool)> {
+    from.iter().zip(to).filter(|(_, new)| !is_blank(new)).map(|(old, new)| {
+        let order_dropped = matches!((&old.kind, &new.kind), (ItemKind::Song { arrangement: Some(_), .. }, ItemKind::Song { arrangement: None, .. }));
+        (old.id, new.id, !order_dropped)
+    }).collect()
+}
+
+/// Copies the start time and each `carried` part's auto-advance, slide actions and auto-follow mode to the copy's new
+/// ids (FEAT-2 spec decision 11), so Copy last week and templates keep the countdown and the picture loop running.
+/// The order learned at practice is not copied: it goes with the song order the copy drops.
+pub fn carry_automation(a: &mut Automation, from: Uuid, to: Uuid, parts: &[(Uuid, Uuid, bool)]) {
+    if let Some(t) = a.starts_at.get(&from).copied() { a.starts_at.insert(to, t); }
+    for &(old, new, same_slides) in parts {
+        if let Some(v) = a.advance.get(&old).copied() { a.advance.insert(new, v); }
+        if let Some(v) = a.follow.get(&old).copied() { a.follow.insert(new, v); }
+        if same_slides && let Some(v) = a.slide_actions.get(&old).cloned() { a.slide_actions.insert(new, v); }
+    }
+}
+
+/// Drops the settings `carry_automation` kept for `owner` (a template) and its parts, when they are gone.
+pub fn forget_automation(a: &mut Automation, owner: Option<Uuid>, parts: impl IntoIterator<Item = Uuid>) {
+    if let Some(o) = owner { a.starts_at.remove(&o); }
+    for id in parts {
+        a.advance.remove(&id);
+        a.follow.remove(&id);
+        a.slide_actions.remove(&id);
+    }
 }
 
 /// "Sundays" or "Any day".

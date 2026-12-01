@@ -42,8 +42,8 @@ pub async fn wait(client: &reqwest::Client, ends: &Ends, ids: &Ids, device: &Dev
     let user = loop {
         if Instant::now() >= device.until { return Err("the code ran out of time".into()) }
         tokio::time::sleep(every).await;
-        let r = client.post(format!("{}/device/login_status", ends.graph)).form(&[("access_token", app_token(ids).as_str()), ("code", device.code.as_str())]).send().await.map_err(|e| e.to_string())?;
-        let v: Value = r.json().await.map_err(|e| e.to_string())?;
+        let r = client.post(format!("{}/device/login_status", ends.graph)).form(&[("access_token", app_token(ids).as_str()), ("code", device.code.as_str())]).send().await.map_err(|e| e.without_url().to_string())?;
+        let v: Value = r.json().await.map_err(|e| e.without_url().to_string())?;
         if let Some(t) = v["access_token"].as_str() { break t.to_string() }
         match v.pointer("/error/error_subcode").and_then(Value::as_u64) {
             // Not typed yet; asked too often.

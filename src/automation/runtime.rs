@@ -134,7 +134,9 @@ impl AutomationRuntime {
     /// Publishes `view` when it differs from the last one and the last went out at least 250 ms ago.
     pub fn offer(&mut self, view: TimersView, now: DateTime<Utc>) -> Option<Arc<TimersView>> {
         if view == *self.published { return None }
-        if self.published_at.is_some_and(|at| (now - at).num_milliseconds() < MIN_GAP_MS) { return None }
+        // A clock set back (by hand or by Windows' time sync) gives a gap below zero: that counts as long enough,
+        // or every readout would freeze until the clock caught up.
+        if self.published_at.is_some_and(|at| (0..MIN_GAP_MS).contains(&(now - at).num_milliseconds())) { return None }
         let view = Arc::new(view);
         self.published = view.clone();
         self.published_at = Some(now);
@@ -262,6 +264,8 @@ mod tests {
         assert!(rt.offer(v(4), ms(1100)).is_some());
         assert!(rt.offer(v(3), ms(1200)).is_none(), "too soon");
         assert!(rt.offer(v(3), ms(1350)).is_some());
+        assert!(rt.offer(v(2), ms(-120_000)).is_some(), "a clock set back still publishes");
+        assert!(rt.offer(v(1), ms(-119_900)).is_none(), "and the 250 ms gap counts from there");
     }
 
     #[test]

@@ -330,6 +330,16 @@ pub(super) fn wire(op: &Rc<Operator>) {
     op.ui.on_menu(move |id| if let Some(op) = me.upgrade() { op.menu(&id) });
     let me: Weak<Operator> = Rc::downgrade(op);
     op.ui.on_open_recent(move |i| if let Some(op) = me.upgrade() { op.open_recent(i as usize) });
+    // The computer changed the window's scale (it was moved to a monitor with other scaling, or the display's
+    // scaling changed): the window is drawn at the new scale with no zoom, so View → Zoom starts from 100 % again.
+    // Kept as it was, the menu would show the old zoom and every later step would be off by the change.
+    let me: Weak<Operator> = Rc::downgrade(op);
+    op.window_events().add(move |e| {
+        if !matches!(e, crate::platform::winit_events::WindowEvent::ScaleFactorChanged { .. }) { return }
+        let Some(op) = me.upgrade() else { return };
+        if let Ok(mut st) = op.state.try_borrow_mut() { st.zoom_step = 0 } else { return }
+        op.ui.set_zoom_percent(100);
+    });
 }
 
 #[cfg(test)]

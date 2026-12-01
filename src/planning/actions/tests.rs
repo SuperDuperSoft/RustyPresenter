@@ -168,3 +168,78 @@ async fn print_write_saves_options_and_writes_the_page() {
     assert!(opened.starts_with(crate::report_page::reports_dir(&app.store.root)));
     assert!(crate::report_page::testing::OPENED.lock().unwrap().contains(&opened));
 }
+
+#[tokio::test]
+async fn copy_week_keeps_the_start_time_and_each_kept_parts_automation() {
+    use crate::automation::advance::AutoAdvance;
+    let app = test_app();
+    let (song, sung, loop_) = (
+        item(ItemKind::Song { song_id: Uuid::new_v4(), arrangement: None }),
+        item(ItemKind::Song { song_id: Uuid::new_v4(), arrangement: Some(vec!["V1".into()]) }),
+        item(ItemKind::Text { title: "Notices".into(), body: "x".into(), layout: Default::default() }),
+    );
+    let go = AutoAdvance { secs: 8, loop_item: true };
+    let src = {
+        let mut d = app.data();
+        let s = &mut d.services[0];
+        s.items = vec![song.clone(), sung.clone(), loop_.clone()];
+        let src = s.id;
+        let a = &mut d.automation;
+        a.starts_at.insert(src, crate::timers::TimeOfDay::new(10, 30));
+        for i in [&song, &sung, &loop_] {
+            a.advance.insert(i.id, go);
+            a.follow.insert(i.id, crate::follow::Mode::Auto);
+            a.slide_actions.insert(i.id, std::collections::BTreeMap::from([(0, vec![])]));
+        }
+        src
+    };
+    act(&app, "service/copy-week", json!({ "source": src, "date": "2026-11-08" })).await.unwrap();
+    {
+        let d = app.data();
+        let new = d.service().unwrap();
+        let a = &d.automation;
+        assert_eq!(a.starts_at.get(&new.id), Some(&crate::timers::TimeOfDay::new(10, 30)), "the countdown still has a start time");
+        for i in &new.items {
+            assert_eq!(a.advance.get(&i.id), Some(&go));
+            assert_eq!(a.follow.get(&i.id), Some(&crate::follow::Mode::Auto));
+        }
+        assert!(a.slide_actions.contains_key(&new.items[0].id));
+        assert!(!a.slide_actions.contains_key(&new.items[1].id), "its song order was dropped, so its slides are not the same");
+        assert!(a.slide_actions.contains_key(&new.items[2].id));
+    }
+    // With blanks, the songs become blanks and keep nothing; the notices keep theirs.
+    act(&app, "service/copy-week", json!({ "source": src, "date": "2026-11-15", "blanks": true })).await.unwrap();
+    let d = app.data();
+    let new = d.service().unwrap();
+    assert!(!d.automation.advance.contains_key(&new.items[0].id) && !d.automation.slide_actions.contains_key(&new.items[0].id));
+    assert_eq!(d.automation.advance.get(&new.items[2].id), Some(&go));
+}
+
+#[tokio::test]
+async fn templates_keep_the_start_time_and_auto_advance_until_deleted() {
+    use crate::automation::advance::AutoAdvance;
+    let app = test_app();
+    let notices = item(ItemKind::Text { title: "Notices".into(), body: "x".into(), layout: Default::default() });
+    let go = AutoAdvance { secs: 8, loop_item: true };
+    let sid = {
+        let mut d = app.data();
+        d.services[0].items = vec![notices.clone()];
+        let sid = d.services[0].id;
+        d.automation.starts_at.insert(sid, crate::timers::TimeOfDay::new(9, 0));
+        d.automation.advance.insert(notices.id, go);
+        sid
+    };
+    let t = act(&app, "template/from-service", json!({ "service": sid, "name": "Sunday" })).await.unwrap();
+    let tid: Uuid = serde_json::from_value(t["id"].clone()).unwrap();
+    act(&app, "service/from-template", json!({ "template": tid, "date": "2026-11-08" })).await.unwrap();
+    {
+        let d = app.data();
+        let new = d.service().unwrap();
+        assert_eq!(d.automation.starts_at.get(&new.id), Some(&crate::timers::TimeOfDay::new(9, 0)));
+        assert_eq!(d.automation.advance.get(&new.items[0].id), Some(&go));
+    }
+    let part = app.data().templates[0].items[0].id;
+    act(&app, "template/delete", json!({ "id": tid })).await.unwrap();
+    let d = app.data();
+    assert!(!d.automation.starts_at.contains_key(&tid) && !d.automation.advance.contains_key(&part), "nothing is left behind");
+}

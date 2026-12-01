@@ -7,14 +7,16 @@ use ndk_sys as ffi;
 use std::{
     ffi::CStr,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
-/// Set when Android takes the camera away (another app, or an error): the picture loop stops.
-static LOST: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "C" fn on_disconnected(_: *mut std::ffi::c_void, _: *mut ffi::ACameraDevice) { LOST.store(true, Ordering::Relaxed) }
-unsafe extern "C" fn on_error(_: *mut std::ffi::c_void, _: *mut ffi::ACameraDevice, _: std::os::raw::c_int) { LOST.store(true, Ordering::Relaxed) }
+/// Android took this camera away (another app, or an error): `context` is that camera's own `lost` flag, so a
+/// camera still closing after a flip cannot stop the new one.
+unsafe fn mark_lost(context: *mut std::ffi::c_void) {
+    if !context.is_null() { unsafe { (*(context as *const AtomicBool)).store(true, Ordering::Relaxed) } }
+}
+unsafe extern "C" fn on_disconnected(context: *mut std::ffi::c_void, _: *mut ffi::ACameraDevice) { unsafe { mark_lost(context) } }
+unsafe extern "C" fn on_error(context: *mut std::ffi::c_void, _: *mut ffi::ACameraDevice, _: std::os::raw::c_int) { unsafe { mark_lost(context) } }
 unsafe extern "C" fn on_session(_: *mut std::ffi::c_void, _: *mut ffi::ACameraCaptureSession) {}
 
 /// YUV_420_888 in the camera's list of sizes.
@@ -32,6 +34,8 @@ pub struct Camera {
     /// How the camera is mounted, in degrees.
     pub sensor: i32,
     pub front: bool,
+    /// Set when Android takes this camera away: the picture loop stops.
+    lost: Arc<AtomicBool>,
 }
 
 fn ok(s: ffi::camera_status_t, what: &str) -> Result<(), String> {
@@ -47,7 +51,6 @@ unsafe fn entry(meta: *const ffi::ACameraMetadata, tag: ffi::acamera_metadata_ta
 impl Camera {
     /// Opens the back camera (or the front one) at the size nearest `want` that it can give.
     pub fn open(back: bool, want: (u32, u32)) -> Result<Camera, String> {
-        LOST.store(false, Ordering::Relaxed);
         unsafe {
             let mgr = ffi::ACameraManager_create();
             if mgr.is_null() { return Err("no camera manager".into()) }
@@ -84,11 +87,14 @@ impl Camera {
             let mut cam = Camera {
                 mgr, device: null_mut(), session: null_mut(), request: null_mut(), target: null_mut(), output: null_mut(), container: null_mut(),
                 reader: ImageReader::new(width as i32, height as i32, ImageFormat::YUV_420_888, 3).map_err(|e| e.to_string())?,
-                sensor, front,
+                sensor, front, lost: Arc::new(AtomicBool::new(false)),
             };
             let window = cam.reader.window().map_err(|e| e.to_string())?;
             let win = window.ptr().as_ptr();
-            let mut dev_cb = ffi::ACameraDevice_StateCallbacks { context: null_mut(), onDisconnected: Some(on_disconnected), onError: Some(on_error) };
+            // The callbacks hold their own reference to the flag, never given back: Android may still call them
+            // while or just after the camera closes, and a few bytes for each opening is a fair price for that.
+            let context = Arc::into_raw(cam.lost.clone()) as *mut std::ffi::c_void;
+            let mut dev_cb = ffi::ACameraDevice_StateCallbacks { context, onDisconnected: Some(on_disconnected), onError: Some(on_error) };
             ok(ffi::ACameraManager_openCamera(mgr, id.as_ptr(), &mut dev_cb, &mut cam.device), "open the camera")?;
             ok(ffi::ACaptureSessionOutputContainer_create(&mut cam.container), "outputs")?;
             ok(ffi::ACaptureSessionOutput_create(win, &mut cam.output), "output")?;
@@ -109,7 +115,7 @@ impl Camera {
     }
 
     /// Android took the camera away.
-    pub fn lost(&self) -> bool { LOST.load(Ordering::Relaxed) }
+    pub fn lost(&self) -> bool { self.lost.load(Ordering::Relaxed) }
 
     /// The newest picture, given to `f`; None when no new one has come yet.
     pub fn latest<R>(&self, f: impl FnOnce(&Yuv) -> R) -> Option<R> {

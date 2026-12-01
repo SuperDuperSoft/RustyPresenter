@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use slint::{Image, Model, ModelRc};
-use std::{collections::{HashMap, VecDeque}, path::PathBuf, rc::{Rc, Weak}};
+use std::{collections::{HashMap, HashSet, VecDeque}, path::PathBuf, rc::{Rc, Weak}};
 use uuid::Uuid;
 
 /// Thumbnails are drawn at the largest tile's size, twice over for high-DPI screens.
@@ -93,13 +93,11 @@ pub fn as_background(m: &MediaFile) -> Option<Background> {
 }
 
 impl Operator {
-    fn bin_media(&self) -> Option<Vec<MediaFile>> {
-        self.state.borrow().snap.as_ref().map(|s| s.data.media.to_vec())
-    }
-
+    /// The picked file. Only it is copied, not the library's whole list (the snapshot is shared).
     pub(super) fn picked(&self) -> Option<MediaFile> {
         let id = self.bin.borrow().picked?;
-        self.bin_media()?.into_iter().find(|m| m.id == id)
+        let snap = self.state.borrow().snap.clone()?;
+        snap.data.media.iter().find(|m| m.id == id).cloned()
     }
 
     /// The asset the room's current item uses as its background, for the "ON SCREEN" mark.
@@ -136,6 +134,9 @@ impl Operator {
             let mut b = self.bin.borrow_mut();
             // A folder that is gone falls back to everything.
             if !b.folder.is_empty() && !folder_counts(&media, &listed).iter().any(|(n, _)| *n == b.folder) { b.folder.clear(); }
+            // The thumbnails of files no longer in the library are let go.
+            let pictures: HashSet<AssetId> = media.iter().filter_map(tile_asset).collect();
+            b.images.retain(|a, _| pictures.contains(a));
             if b.tab != super::video_inputs::TAB && b.picked.is_some_and(|id| !media.iter().any(|m| m.id == id)) { b.picked = None; }
             b.on_screen = on_screen.clone();
         }
@@ -169,7 +170,9 @@ impl Operator {
         self.bin_rows.set_vec(rows);
         self.bin_folders.set_vec(folders);
         self.render_pick();
-        for asset in wanted { self.draw_tile(asset); }
+        // Folded (as it starts), nothing is drawn: each thumbnail is a full-size picture read and kept, which a whole
+        // library would cost at start for nothing. Opening the pane draws again (`docking`).
+        if self.ui.get_bin_open() { for asset in wanted { self.draw_tile(asset); } }
     }
 
     /// Moves the "ON SCREEN" mark when the live item changed, without rebuilding the tiles.
@@ -217,8 +220,9 @@ impl Operator {
             let Some(op) = me.upgrade() else { return };
             let image = Image::from_rgba8(px);
             op.bin.borrow_mut().images.insert(asset.clone(), image.clone());
-            let Some(media) = op.bin_media() else { return };
-            let ids: Vec<String> = media.iter().filter(|m| tile_asset(m).as_ref() == Some(&asset)).map(|m| m.id.to_string()).collect();
+            // The snapshot's own list, not a copy of it for each thumbnail that arrives.
+            let Some(snap) = op.state.borrow().snap.clone() else { return };
+            let ids: Vec<String> = snap.data.media.iter().filter(|m| tile_asset(m).as_ref() == Some(&asset)).map(|m| m.id.to_string()).collect();
             for i in 0..op.bin_rows.row_count() {
                 let Some(mut row) = op.bin_rows.row_data(i) else { continue };
                 if ids.iter().any(|id| id == row.id.as_str()) {
@@ -431,6 +435,27 @@ mod tests {
         let mut busy = file("i", MediaKind::Image, "");
         busy.status = MediaStatus::Converting { percent: 10 };
         assert_eq!(as_background(&busy), None);
+    }
+
+    #[test]
+    fn a_folded_library_draws_no_thumbnails_until_it_opens_and_lets_go_of_deleted_ones() {
+        use crate::app::test_app;
+        use super::super::window::testing::{open, refresh};
+        let app = test_app();
+        let pic = file("Mountain Dawn", MediaKind::Image, "");
+        app.data().media.push(pic.clone());
+        let op = open(&app);
+        refresh(&op);
+        op.ui.set_bin_open(false);
+        op.bin.borrow_mut().images.clear();
+        op.render_media();
+        assert!(op.bin.borrow().images.is_empty(), "folded: nothing asked for");
+        op.ui.invoke_bin_fold(true);
+        assert!(op.bin.borrow().images.contains_key(&pic.asset), "opening it asks for its thumbnails");
+        app.edit(|d| { d.media.retain(|m| m.id != pic.id); Ok(()) }).unwrap();
+        refresh(&op);
+        op.render_media();
+        assert!(op.bin.borrow().images.is_empty(), "a deleted file's thumbnail is let go");
     }
 
     #[test]

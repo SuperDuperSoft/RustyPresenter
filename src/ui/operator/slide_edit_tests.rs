@@ -242,6 +242,21 @@ fn edit_words_in_the_live_panel_opens_the_live_slide_in_place() {
 }
 
 #[test]
+fn save_and_show_now_puts_the_new_words_on_the_screen() {
+    let app = test_app();
+    let (_, item) = add_song(&app, LYRICS, &[]);
+    let op = ready(&app, item);
+    show(&op, item, 2);
+    click(&op, "LiveColumn::live-edit-words");
+    let g = op.ui.slide_edit_all();
+    assert!(g.get_open() && g.get_live());
+    g.invoke_save("'Twas mercy".into(), true);
+    let v = app.live_view();
+    assert!(format!("{:?}", v.frame).contains("'Twas mercy"), "the screen shows the saved words: {:?}", v.frame);
+    assert_eq!(last_toast(&op), "Slide saved");
+}
+
+#[test]
 fn a_slide_of_chords_alone_opens_with_its_chords() {
     let app = test_app();
     let (song, item) = add_song(&app, "Intro\n[G] [D]\n\nVerse 1\n[G]Amazing grace", &[]);

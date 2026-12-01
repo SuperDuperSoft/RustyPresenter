@@ -254,6 +254,9 @@ pub struct App {
     screens: OnceLock<Arc<dyn Screens>>,
     /// The output windows as last opened or left alone on purpose, by window name (`sync_screens`).
     applied: Mutex<HashMap<String, ScreenWindow>>,
+    /// Held for the whole of `sync_screens`, so a second screen change waits for the first instead of finding
+    /// `applied` empty and reopening the audience window that was already right. Never taken on the Slint thread.
+    screens_sync: Mutex<()>,
     pub(crate) pairing: Mutex<Option<Pairing>>,
     pub(crate) phones: Mutex<Vec<Phone>>,
     pub(crate) attempts: Mutex<HashMap<IpAddr, Instant>>,
@@ -296,6 +299,8 @@ pub struct App {
     save_seq: AtomicU64,
     /// The newest save number on the disk. Held while writing, so an older save never lands after a newer one.
     saved_seq: Mutex<u64>,
+    /// The last `data.json` save failed, so memory is ahead of the disk: saved again shortly after, and at quit.
+    unsaved: AtomicBool,
     /// FEAT-2's memory-only state. Lock order: `data` → `live` → `automation`.
     pub automation: Mutex<crate::automation::runtime::AutomationRuntime>,
     /// Wakes the automation ticker (`automation::task`).
@@ -325,6 +330,9 @@ pub struct App {
     /// The practice tape (`follow::tape`): off until Settings → Auto-follow → Practice starts one.
     pub(crate) tape: Arc<crate::follow::tape::Tape>,
 }
+
+/// Online Bible text found for (translation, reference).
+type OnlineText = HashMap<(String, String), Vec<VerseText>>;
 
 pub struct DataPlan<'a>(pub &'a Data);
 
@@ -378,12 +386,12 @@ impl App {
         let usage = crate::usage::Usage::open(&store.root);
         let app = Arc::new(Self {
             store, data: crate::tracked::Tracked::new(data), live: Mutex::new(Live::new()), tx, live_order: Mutex::new(None), port, lan_url,
-            screens: OnceLock::new(), applied: Mutex::default(), pairing: Mutex::new(None), phones: Mutex::new(phones),
+            screens: OnceLock::new(), applied: Mutex::default(), screens_sync: Mutex::default(), pairing: Mutex::new(None), phones: Mutex::new(phones),
             attempts: Mutex::new(HashMap::new()), jobs: Mutex::new(vec![]), job_ends: Mutex::default(), cancels: Mutex::new(HashMap::new()),
             room_conns: AtomicUsize::new(0), stage_conns: AtomicUsize::new(0), stage_message: Mutex::default(), stage_only: Mutex::default(), remote_conns: AtomicUsize::new(0), net: Default::default(),
             state_writer: Mutex::new(None), state_seq: AtomicU64::new(0), resume: Mutex::new(HashMap::new()), probe_mpv: OnceLock::new(), converters: OnceLock::new(),
             bible_downloads: tokio::sync::Mutex::new(()), fade_ticking: AtomicBool::new(false), youtube, read_only: AtomicBool::new(false), usage, search: OnceLock::new(),
-            history: Mutex::default(), save_seq: AtomicU64::new(0), saved_seq: Mutex::new(0),
+            history: Mutex::default(), save_seq: AtomicU64::new(0), saved_seq: Mutex::new(0), unsaved: AtomicBool::new(false),
             automation: Mutex::default(), ticker_wake: tokio::sync::Notify::new(), automation_watching: AtomicBool::new(false), stream_choice: Mutex::default(), tally: Mutex::default(), clip_request: Mutex::default(),
             listening: AtomicBool::new(false), room_canvas: AtomicU64::new(1920 << 32 | 1080), pplive: Default::default(), follower: OnceLock::new(),
             listen: Mutex::default(), tape: Default::default(),
@@ -404,45 +412,84 @@ impl App {
     /// Puts back the online Bible text that saved data leaves out, from the capped cache alone, and pins the open
     /// service's verses there so they are evicted last (Nov 5 spec §5). Never uses the network.
     pub fn online_text_from_cache(&self) {
+        let root = &self.store.root;
+        // Which passages have no text, read under a short lock: the cache files are read after it is let go, so
+        // slide clicks and phones do not wait on the disk. Each passage is looked up once, however often it is used.
+        let wanted: std::collections::BTreeSet<(String, String)> = {
+            let data = self.data();
+            data.services.iter().flat_map(|s| &s.items).flat_map(|i| self.empty_online(i)).collect()
+        };
+        // One reader for the whole pass: each Bible's cache file is read once, not once per passage.
+        let mut reader = bible::sources::CacheReader::new(root);
+        let found: OnlineText = wanted.into_iter()
+            .filter_map(|(t, r)| reader.get(&t, &r).map(|v| ((t, r), v))).collect();
+        self.fill_online_text(&found);
+    }
+
+    /// The (translation, reference) of each online-only Bible of `item` that has no text yet.
+    fn empty_online(&self, item: &ServiceItem) -> Vec<(String, String)> {
+        use crate::scripture::online::online_only;
+        let ItemKind::Scripture { reference, translation, verses, also, .. } = &item.kind else { return vec![] };
+        std::iter::once((translation, verses.is_empty())).chain(also.iter().map(|a| (&a.translation, a.verses.is_empty())))
+            .filter(|(t, empty)| *empty && online_only(&self.store.root, t)).map(|(t, _)| (t.clone(), reference.clone())).collect()
+    }
+
+    /// Writes `found` text into every online passage that is still empty and still names the same Bible and
+    /// reference (the item may have been edited while the text was read), then pins the open service's verses.
+    fn fill_online_text(&self, found: &OnlineText) {
         use crate::scripture::online::online_only;
         let root = &self.store.root;
         let mut data = self.data();
-        let before = data.clone();
-        let open = data.current_service;
-        let mut pins: BTreeMap<String, Vec<crate::scripture::VerseId>> = BTreeMap::new();
-        for s in &mut data.services {
-            for item in &mut s.items {
-                let ItemKind::Scripture { reference, translation, verses, also, .. } = &mut item.kind else { continue };
-                for (t, vs) in std::iter::once((&*translation, verses)).chain(also.iter_mut().map(|a| (&a.translation, &mut a.verses))) {
-                    if !online_only(root, t) { continue }
-                    if vs.is_empty() && let Some(found) = bible::sources::cached(root, t, reference) { *vs = found }
-                    if Some(s.id) == open { pins.entry(t.clone()).or_default().extend(vs.iter().filter_map(|v| v.id)) }
+        let fits = |t: &String, reference: &String, vs: &Vec<VerseText>| vs.is_empty() && online_only(root, t) && found.contains_key(&(t.clone(), reference.clone()));
+        // Reached for mutably only when something will be filled, so the data revision does not move for nothing.
+        let any = data.services.iter().flat_map(|s| &s.items).any(|i| match &i.kind {
+            ItemKind::Scripture { reference, translation, verses, also, .. } =>
+                fits(translation, reference, verses) || also.iter().any(|a| fits(&a.translation, reference, &a.verses)),
+            _ => false,
+        });
+        if any {
+            let before = data.clone();
+            for s in &mut data.services {
+                for item in &mut s.items {
+                    let ItemKind::Scripture { reference, translation, verses, also, .. } = &mut item.kind else { continue };
+                    for (t, vs) in std::iter::once((&*translation, verses)).chain(also.iter_mut().map(|a| (&a.translation, &mut a.verses))) {
+                        if fits(t, &*reference, &*vs) && let Some(v) = found.get(&(t.clone(), reference.clone())) { *vs = v.clone() }
+                    }
                 }
+            }
+            // Text the app filled in by itself: Undo keeps it.
+            self.history.lock().unwrap().carry(&before, &data);
+        }
+        let mut pins: BTreeMap<String, Vec<crate::scripture::VerseId>> = BTreeMap::new();
+        let open = data.current_service;
+        for item in data.services.iter().filter(|s| Some(s.id) == open).flat_map(|s| &s.items) {
+            let ItemKind::Scripture { translation, verses, also, .. } = &item.kind else { continue };
+            for (t, vs) in std::iter::once((translation, verses)).chain(also.iter().map(|a| (&a.translation, &a.verses))) {
+                if online_only(root, t) { pins.entry(t.clone()).or_default().extend(vs.iter().filter_map(|v| v.id)) }
             }
         }
         for (t, ids) in pins { bible::sources::pin(&t, ids) }
-        // Text the app filled in by itself: Undo keeps it.
-        self.history.lock().unwrap().carry(&before, &data);
     }
 
     /// The open service's online passages that have no text yet, looked up now (cache, then the internet), so the
     /// service is ready offline afterwards (Nov 5 spec §5: opening a service fetches what's missing). Quiet on failure:
     /// the passage's note and preflight already say so.
     pub async fn fetch_online_text(self: &Arc<Self>) {
-        use crate::scripture::online::online_only;
         let wanted: Vec<(String, String)> = {
             let data = self.data();
-            data.service().map(|s| s.items.iter().flat_map(|i| match &i.kind {
-                ItemKind::Scripture { reference, translation, verses, also, .. } => std::iter::once((translation, verses.is_empty())).chain(also.iter().map(|a| (&a.translation, a.verses.is_empty())))
-                    .filter(|(t, empty)| *empty && online_only(&self.store.root, t)).map(|(t, _)| (t.clone(), reference.clone())).collect::<Vec<_>>(),
-                _ => vec![],
-            }).collect()).unwrap_or_default()
+            let mut w: Vec<(String, String)> = data.service().map(|s| s.items.iter().flat_map(|i| self.empty_online(i)).collect()).unwrap_or_default();
+            w.dedup();
+            w
         };
         if wanted.is_empty() { return }
-        let mut got = false;
-        for (t, reference) in wanted { got |= self.lookup_passage(&t, &reference).await.is_ok() }
-        if got {
-            self.online_text_from_cache();
+        // The text found is written in straight away, not read back from the cache: the cache may refuse to keep
+        // a passage (over half its book, by the publishers' terms), and that passage must still show today.
+        let mut found = OnlineText::new();
+        for (t, reference) in wanted {
+            if let Ok((_, verses)) = self.lookup_passage(&t, &reference).await { found.insert((t, reference), verses); }
+        }
+        if !found.is_empty() {
+            self.fill_online_text(&found);
             self.broadcast_data();
             self.broadcast_live();
         }
@@ -557,7 +604,7 @@ impl App {
         };
         let dir = self.tape.start(&self.store.root.join(crate::follow::tape::FOLDER), chrono::Local::now().naive_local(), about)?;
         self.start_follow_if_wanted();
-        if !self.listen.lock().unwrap().as_ref().is_some_and(|c| c.running()) {
+        if !self.listen.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|c| c.running()) {
             self.tape.stop();
             let _ = std::fs::remove_dir_all(&dir);
             return Err(crate::tr!("No sound input to record. Choose one in Settings → Auto-follow."));
@@ -569,7 +616,9 @@ impl App {
     /// Ends the practice tape. Its folder, when one was running. Listening stops with it when no song follows.
     pub fn stop_tape(&self) -> Option<std::path::PathBuf> {
         let dir = self.tape.stop();
-        if !self.follow_wanted() { self.listen.lock().unwrap().take(); }
+        // Stopped after the lock is let go: stopping joins the capture's thread.
+        let old = if !self.follow_wanted() { self.listen.lock().unwrap_or_else(|p| p.into_inner()).take() } else { None };
+        drop(old);
         dir
     }
 
@@ -624,23 +673,34 @@ impl App {
     pub fn start_follow_if_wanted(self: &Arc<Self>) {
         if !self.follow_wanted() { return }
         let f = self.start_follower();
-        let mut listen = self.listen.lock().unwrap();
-        if listen.as_ref().is_some_and(|c| c.running()) { return }
+        let running = |listen: &Option<crate::follow::Capture>| listen.as_ref().is_some_and(|c| c.running());
+        if running(&*self.listen.lock().unwrap_or_else(|p| p.into_inner())) { return }
+        // Listing the inputs and starting FFmpeg take a second or more: done with `listen` let go, because the
+        // UI thread takes it too (`stop_tape`) and every window would freeze while it waited.
         let chosen = self.data().settings.follow.input.clone();
         let device = chosen.filter(|d| !d.is_empty()).or_else(|| crate::follow::input_devices().into_iter().next());
         let started = match device {
             Some(d) => crate::follow::Capture::start_tapped(&d, crate::follow::room_ear(f.lexicon()), f.sender(), Some(self.tape.clone())),
             None => Err(crate::tr!("no microphone or line-in found")),
         };
-        match started {
-            Ok(c) => *listen = Some(c),
-            Err(e) => { *listen = None; f.feed(crate::follow::FollowEvent::InputLost(e)) }
-        }
+        // A capture stopping joins its thread: always after the lock is let go.
+        let mut listen = self.listen.lock().unwrap_or_else(|p| p.into_inner());
+        // Another start got there first while this one was busy: keep that one.
+        if running(&*listen) { drop(listen); drop(started); return }
+        let (old, lost) = match started {
+            Ok(c) => (listen.replace(c), None),
+            Err(e) => (listen.take(), Some(e)),
+        };
+        drop(listen);
+        drop(old);
+        if let Some(e) = lost { f.feed(crate::follow::FollowEvent::InputLost(e)) }
     }
 
     /// Settings → Auto-follow's sound input changed: listen to the new one. Runs FFmpeg, so not on the UI thread.
     pub fn listen_again(self: &Arc<Self>) {
-        self.listen.lock().unwrap().take();
+        // Stopped after the lock is let go: stopping joins the capture's thread.
+        let old = self.listen.lock().unwrap_or_else(|p| p.into_inner()).take();
+        drop(old);
         self.start_follow_if_wanted();
     }
     pub fn broadcast_data(&self) { let _ = self.tx.send(Update::Data); }
@@ -659,8 +719,6 @@ impl App {
     /// keeps the number it last read: the same number means there is nothing to read again.
     pub fn data_rev(&self) -> u64 { self.data.rev() }
 
-    pub(crate) fn save(&self, data: &Data) -> Result<(), String> { self.write_save(self.take_save(data)?) }
-
     /// The first half of a save: the data as it is now and its save number. Call it with `data` locked. Nothing is
     /// serialised here: a slide change waiting for the lock never waits for the whole library to be written out
     /// as JSON.
@@ -676,11 +734,32 @@ impl App {
         on_disk(|| {
             let mut saved = self.saved_seq.lock().unwrap_or_else(|e| e.into_inner());
             if save.seq <= *saved { return Ok(()) }
-            let bytes = self.store.encode(&save.data).map_err(|e| tr!("Could not save: {error}", error = e))?;
-            self.store.write_data(&bytes).map_err(|e| tr!("Could not save: {error}", error = e))?;
+            let written = self.store.encode(&save.data).and_then(|bytes| self.store.write_data(&bytes));
+            // Memory is already ahead of the disk (the edit is not rolled back): remember to save it again.
+            self.unsaved.store(written.is_err(), Ordering::Relaxed);
+            written.map_err(|e| tr!("Could not save: {error}", error = e))?;
             *saved = save.seq;
             Ok(())
         })
+    }
+
+    /// Saves again when the last save failed: a few seconds later (`keep_saving`) and once more at quit. Does
+    /// nothing when the last save went through, or when the data is from a newer version (never saved over).
+    pub fn save_if_unsaved(&self) {
+        if !self.unsaved.load(Ordering::Relaxed) || self.read_only() { return }
+        let save = { let data = self.data(); self.take_save(&data) };
+        match save.and_then(|s| self.write_save(s)) {
+            Ok(()) => eprintln!("Saved the changes an earlier save could not write."),
+            Err(e) => eprintln!("{e}"),
+        }
+    }
+
+    /// Runs while the app is open: a save that failed (a file held for a moment) is tried again every few seconds.
+    pub async fn keep_saving(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            self.save_if_unsaved();
+        }
     }
 
     /// The data was saved by a newer RustyPresenter (`Store::load_full`): every edit is refused with
@@ -705,7 +784,12 @@ impl App {
             let before = data.clone();
             // A change that panics half way is put back like one that fails, and the lock is let go clean before
             // the panic carries on to be reported (`recovery::panic`): the data is never left half changed.
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut data)));
+            // Slide actions follow their slides in the same step, so the move is saved and undone with the edit.
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let r = f(&mut data);
+                if r.is_ok() { crate::automation::slide_actions::follow_edit(&before, &mut data) }
+                r
+            }));
             let made = match done {
                 Ok(made) => made,
                 Err(panic) => {
@@ -1062,6 +1146,9 @@ impl App {
     /// Makes the open windows match the setup: closes what it no longer asks for, and opens what is new or changed.
     /// A window that is already right is left alone, so nothing on air blinks. Says which screens could not open.
     pub fn sync_screens(&self) -> Result<(), String> {
+        // One at a time, and `want` read only once it is our turn, so a call that waited never opens a window on
+        // the setup from before a newer change. A panic in an earlier open must not stop every later change.
+        let _one = self.screens_sync.lock().unwrap_or_else(|e| e.into_inner());
         let want = self.data().settings.screens.windows();
         let mut applied = std::mem::take(&mut *self.applied.lock().unwrap());
         let wanted = |key: &str| want.iter().any(|w| w.key == key);
@@ -1399,7 +1486,7 @@ impl App {
             "items": items,
             "monitors": self.monitors(),
             "windows": windows,
-            "lan_url": self.lan_url,
+            "lan_url": crate::network::lan_url(self),
             "translations": self.translations(),
             "available_translations": self.available_translations(),
             "bible_sources": self.bible_sources(),

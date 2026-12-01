@@ -59,8 +59,9 @@ pub struct Catalog {
     /// Context, then msgid, then one string per plural form. Two levels, so a lookup takes the context and the
     /// msgid as they come (`&str`) and builds no key: every `tr!` in every redraw comes through here.
     map: HashMap<String, HashMap<String, Vec<String>>>,
-    /// The entries a user file gave (`<data>/translations/<code>.po`): they win over the built-in ones.
-    user_keys: HashSet<(String, String)>,
+    /// The entries a user file gave (`<data>/translations/<code>.po`): they win over the built-in ones. Context,
+    /// then msgid, like `map`, so a lookup builds no key.
+    user_keys: HashMap<String, HashSet<String>>,
     header: Vec<(String, String)>,
 }
 
@@ -83,7 +84,7 @@ impl Catalog {
             plurals: Plurals::from_header(file.header("Plural-Forms")),
             builtin: false,
             map,
-            user_keys: HashSet::new(),
+            user_keys: HashMap::new(),
             header: file.header,
         })
     }
@@ -92,7 +93,7 @@ impl Catalog {
     /// header field the user file gives.
     fn layered(base: Option<&Catalog>, user: &Catalog) -> Catalog {
         let mut out = user.clone();
-        out.user_keys = user.map.iter().flat_map(|(ctx, ids)| ids.keys().map(move |id| (ctx.clone(), id.clone()))).collect();
+        out.user_keys = user.map.iter().map(|(ctx, ids)| (ctx.clone(), ids.keys().cloned().collect())).collect();
         let Some(base) = base else { return out };
         let has = |key: &str| user.header.iter().any(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_empty());
         if !has("X-Native-Name") { out.native_name = base.native_name.clone() }
@@ -111,7 +112,7 @@ impl Catalog {
     pub fn forms(&self, ctx: &str, id: &str) -> Option<&[String]> { self.get(ctx, id).map(Vec::as_slice) }
 
     /// Whether the entry's translation came from the user's file.
-    pub fn is_users(&self, ctx: &str, id: &str) -> bool { self.user_keys.contains(&(ctx.to_string(), id.to_string())) }
+    pub fn is_users(&self, ctx: &str, id: &str) -> bool { self.user_keys.get(ctx).is_some_and(|ids| ids.contains(id)) }
 
     /// How many entries have a usable translation.
     pub fn translated(&self) -> usize { self.map.values().map(HashMap::len).sum() }
@@ -376,7 +377,9 @@ pub fn load_user_folder(dir: &Path) -> Vec<String> {
     }
     let changed = write(|s| {
         s.folder = Some(dir.to_path_buf());
-        s.problems.extend(problems.iter().cloned());
+        // Replaced, not added to: reading the folder again (each time the Language page shows) must not repeat the
+        // same note about the same broken file.
+        s.problems = problems.clone();
         let same = s.user.len() == found.len() && s.user.iter().zip(&found).all(|((a, (ta, _)), (b, (tb, _)))| a == b && ta == tb);
         if !same { s.user = found }
         !same

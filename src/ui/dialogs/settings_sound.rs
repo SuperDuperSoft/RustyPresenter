@@ -118,9 +118,41 @@ pub(crate) fn fill_listen(g: &SettingsDlg, devices: &[crate::video::ffi::AudioDe
     g.set_stream_listen_labels(strings(c.labels));
     g.set_stream_listen_names(strings(c.names));
     g.set_stream_listen_index(c.index as i32);
+    // Look for the echo again with the lists as they are now (does nothing before `wire`).
+    g.invoke_stream_listen_check();
 }
 
 pub(crate) fn read_listen(g: &SettingsDlg) -> String { name_at(g.get_stream_listen_names(), g.get_stream_listen_index()) }
+
+/// The two outputs to compare for an echo (`listen::would_echo`): Listen's, and the one the stream takes this
+/// computer's sound from (`RecordPrefs::pc_sound`, `app_output` being where the app plays); `None` while either is off.
+pub fn echo_pair(listen: &str, stream_sound: &str, app_output: &str) -> Option<(String, String)> {
+    if listen.is_empty() { return None }
+    let pc = RecordPrefs { stream_sound: stream_sound.to_string(), ..RecordPrefs::default() }.pc_sound(app_output)?;
+    Some((listen.to_string(), pc))
+}
+
+fn echo_pair_now(g: &SettingsDlg) -> Option<(String, String)> {
+    echo_pair(&read_listen(g), &super::settings_record::read_stream_sound(g), &super::settings_audio::read(g))
+}
+
+/// The warning under Listen when it would play on the output the stream takes this computer's sound from (then
+/// Listen stays off when live). Asking the computer which output is the default can take a moment, so it is asked
+/// off the UI thread, and the answer is shown only while the choices are still those asked about.
+fn check_echo(op: &Rc<Operator>) {
+    let win = crate::ui::dialogs::settings_window::win(op);
+    let g = win.global::<SettingsDlg>();
+    let Some((listen_out, pc)) = echo_pair_now(&g) else { return g.set_stream_listen_echo(SharedString::new()) };
+    let ui = win.as_weak();
+    std::thread::spawn(move || {
+        let echo = listen::would_echo(&listen_out, &pc);
+        let _ = ui.upgrade_in_event_loop(move |ui| {
+            let g = ui.global::<SettingsDlg>();
+            if echo_pair_now(&g) != Some((listen_out, pc)) { return }
+            g.set_stream_listen_echo(if echo { listen::tr::would_echo().into() } else { SharedString::new() });
+        });
+    });
+}
 
 /// The inputs Settings lists for "Sound in the recording" (its names are `input:<name>`).
 fn listed_inputs(g: &SettingsDlg) -> Vec<Input> {
@@ -148,13 +180,16 @@ pub(crate) fn choose_mode(g: &SettingsDlg, i: i32) {
     g.set_stream_quiet_noise(p.stream_quiet_noise);
     g.set_stream_even(p.stream_even.unwrap_or(true));
     g.set_stream_sound_mode(i);
+    // "Sound from this computer" may have changed with the setup.
+    g.invoke_stream_listen_check();
 }
 
 /// The phone page's addresses, and "Sound setup".
 pub(crate) fn wire(op: &Rc<Operator>) {
     let g = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
     let app = op.app();
-    let host = app.lan_url.as_deref().and_then(|u| u.strip_prefix("http://")).and_then(|u| u.split('/').next()).unwrap_or("").to_string();
+    let lan = crate::network::lan_url(app);
+    let host = lan.as_deref().and_then(|u| u.strip_prefix("http://")).and_then(|u| u.split('/').next()).unwrap_or("").to_string();
     g.set_stream_phone_address(if host.is_empty() { SharedString::new() } else { format!("http://{host}/stage-view/mic").into() });
     let secure = Some(crate::network::https::port_for(app.port)).filter(|_| !host.is_empty());
     g.set_stream_phone_secure_address(secure.map(|p| crate::network::phone_mic::secure_url(&host, p)).unwrap_or_default().into());
@@ -163,6 +198,9 @@ pub(crate) fn wire(op: &Rc<Operator>) {
         let Some(op) = me.upgrade() else { return };
         choose_mode(&crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>(), i);
     });
+    let me = Rc::downgrade(op);
+    g.on_stream_listen_check(move || if let Some(op) = me.upgrade() { check_echo(&op) });
+    check_echo(op);
 }
 
 /// `Sound::key` of the phone, for "Sound in the recording".
@@ -184,6 +222,14 @@ mod tests {
         assert_eq!(c.labels[2], "USB Mic (not connected)");
         let l = listen_choices(&[crate::video::ffi::AudioDevice { name: "wasapi/{h}".into(), label: "Headphones".into() }], "wasapi/{h}");
         assert_eq!((l.names, l.index), (vec![String::new(), listen::DEFAULT.into(), "wasapi/{h}".into()], 2));
+    }
+
+    #[test]
+    fn the_echo_is_looked_for_only_while_listen_and_the_computers_sound_are_both_on() {
+        assert_eq!(echo_pair("", "", "wasapi/{a}"), None, "Listen off");
+        assert_eq!(echo_pair(listen::DEFAULT, "off", "wasapi/{a}"), None, "the computer's sound off");
+        assert_eq!(echo_pair(listen::DEFAULT, "", "wasapi/{a}"), Some((listen::DEFAULT.into(), "wasapi/{a}".into())), "the app's output");
+        assert_eq!(echo_pair("wasapi/{h}", "wasapi/{b}", "wasapi/{a}"), Some(("wasapi/{h}".into(), "wasapi/{b}".into())));
     }
 
     #[test]

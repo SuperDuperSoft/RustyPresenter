@@ -75,13 +75,22 @@ pub struct Ctx {
     tab: AtomicU64,
     mic_on: Mutex<Option<Arc<AtomicBool>>>,
     cam_on: Mutex<Option<Arc<AtomicBool>>>,
+    /// How many Camera-tab cameras are open: a new one waits until the one before has closed.
+    cam_open: AtomicU64,
     scan_on: Mutex<Option<Arc<AtomicBool>>>,
     /// The QR code's one-time secret, until pairing uses it.
     secret: Mutex<Option<String>>,
+    /// The computer on the pairing page (address and name): remembered only once pairing works, so a wrong
+    /// tap in the list does not forget the computer this phone is paired with.
+    pending: Mutex<Option<(String, String)>>,
+    /// The remembered address did not answer at start (the computer may have a new address this week).
+    saved_unreachable: AtomicBool,
     /// The stage tab's size in pixels, and the last stage view and its pictures (live/next, by version).
     stage_size: Mutex<(f32, f32)>,
     stage: Mutex<Option<StageView>>,
     stage_pics: Mutex<HashMap<String, (u64, SharedPixelBuffer<Rgba8Pixel>)>>,
+    /// The newest version of each stage picture (live/next) asked for: only that one is shown when it comes.
+    stage_asked: Mutex<HashMap<String, u64>>,
     /// The live slide's picture already asked for (its version).
     picture_version: AtomicU64,
     /// A permission being asked: which, what to do once given, and what when not.
@@ -157,8 +166,9 @@ fn android_main(app: slint::android::AndroidApp) {
     let c: C = Arc::new(Ctx {
         ui: w.as_weak(), saved: Mutex::new(saved.clone()), saved_path, client: Mutex::new(None), view: Mutex::new(None), sheet_item: Mutex::new(None),
         main_turn: AtomicU64::new(0), tab_turn: AtomicU64::new(0), find_turn: AtomicU64::new(0), tab: AtomicU64::new(0),
-        mic_on: Mutex::new(None), cam_on: Mutex::new(None), scan_on: Mutex::new(None), secret: Mutex::new(None),
-        stage_size: Mutex::new((0.0, 0.0)), stage: Mutex::new(None), stage_pics: Mutex::new(HashMap::new()), picture_version: AtomicU64::new(u64::MAX),
+        mic_on: Mutex::new(None), cam_on: Mutex::new(None), cam_open: AtomicU64::new(0), scan_on: Mutex::new(None), secret: Mutex::new(None),
+        pending: Mutex::new(None), saved_unreachable: AtomicBool::new(false),
+        stage_size: Mutex::new((0.0, 0.0)), stage: Mutex::new(None), stage_pics: Mutex::new(HashMap::new()), stage_asked: Mutex::new(HashMap::new()), picture_version: AtomicU64::new(u64::MAX),
         asking: Mutex::new(None), toast_turn: AtomicU64::new(0), awake: AtomicBool::new(false),
         // Stroke numbers that an earlier run of the app did not use.
         pad: Mutex::new(Pad::new((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis()) % 1_000_000) as u32)),
@@ -277,12 +287,12 @@ fn wire(w: &AppWindow, c: &C) {
     on!(on_cam_flip, |c, back: bool| {
         remember(c, |s| s.back_camera = back);
         ui(c, move |w| w.global::<S>().set_cam_back(back));
-        // A running camera starts again with the other one.
-        let running = c.cam_on.lk().clone();
-        if let Some(flag) = running {
-            flag.store(false, Ordering::Relaxed);
-            let c2 = c.clone();
-            spawn(move || { std::thread::sleep(Duration::from_millis(400)); let name = c2.saved.lk().camera_name.clone(); cam_start(&c2, name) });
+        // A running camera starts again with the other one (`cam_run` waits for the old one to close first).
+        let running = c.cam_on.lk().is_some();
+        if running {
+            stop_flag(&c.cam_on);
+            let name = c.saved.lk().camera_name.clone();
+            cam_start(c, name);
         }
     });
     on!(on_ask_go, |c| { ask_go(c) });
@@ -343,11 +353,12 @@ fn start(c: &C) {
     *c.client.lk() = Some(client.clone());
     let c = c.clone();
     spawn(move || {
-        let name = if saved.name.is_empty() { address::shown(&saved.host) } else { saved.name.clone() };
+        let name = if saved.name.is_empty() { address::shown(&saved.host) } else { format!("{} · {}", saved.name, address::shown(&saved.host)) };
         match client.get("/remote/status").map(|r| r.json()) {
             Ok(v) if v["paired"] == true => open_main(&c),
             Ok(v) if v["paired"] == false => show_pair(&c, name, v["password"] == true, false),
             _ => {
+                c.saved_unreachable.store(true, Ordering::Relaxed);
                 let shown = address::shown(&saved.host);
                 ui(&c, move |w| { let st = w.global::<S>(); st.set_find_note(w.global::<Say>().invoke_cannot_reach(s(shown))); st.set_find_problem(true); });
                 search_keeping_note(&c);
@@ -380,6 +391,9 @@ fn search_keeping_note(c: &C) {
                 let st = w.global::<S>();
                 let mut rows: Vec<Found> = st.get_found().iter().collect();
                 if !rows.iter().any(|r| r.address == row.address) { rows.push(row) }
+                // Two answers with one name: one may be pretending, so the address is to be checked on the computer.
+                let twin = rows.iter().enumerate().any(|(i, a)| !a.name.is_empty() && rows[i + 1..].iter().any(|b| b.name == a.name));
+                if twin { st.set_find_note(w.global::<Say>().invoke_same_name()); st.set_find_problem(true); }
                 st.set_found(ModelRc::new(VecModel::from(rows)));
             });
         });
@@ -420,12 +434,35 @@ fn connect(c: &C, t: address::Target) {
             ui(&c, move |w| { let st = w.global::<S>(); st.set_page(s("find")); st.set_find_note(w.global::<Say>().invoke_not_rustypresenter(s(shown))); st.set_find_problem(true); });
             return;
         };
-        remember(&c, |sv| sv.choose(&t.host, &found.name));
+        let mut status: protocol::RemoteStatus = serde_json::from_slice(&r.body).unwrap_or_default();
+        // The same computer at a new address (it was given another one during the week): its sign-ins still work
+        // there, so they are tried before asking for a new code. Only when the old address did not answer, the
+        // names match exactly and no QR code is in use, so a sign-in is not handed to any device using that name.
+        let saved = c.saved.lk().clone();
+        let mut moved = false;
+        if !same && !status.paired && t.secret.is_none() && !found.name.is_empty() && found.name == saved.name
+            && saved.session.is_some() && c.saved_unreachable.load(Ordering::Relaxed) {
+            client.set_cookie("rp_session", saved.session.as_deref());
+            client.set_cookie("rp_stage", saved.stage.as_deref());
+            let paired = client.get("/remote/status").ok()
+                .and_then(|r| serde_json::from_slice::<protocol::RemoteStatus>(&r.body).ok()).is_some_and(|s2| s2.paired);
+            if paired { moved = true; status.paired = true } else {
+                client.set_cookie("rp_session", None);
+                client.set_cookie("rp_stage", None);
+            }
+        }
         *c.client.lk() = Some(client);
-        let status: protocol::RemoteStatus = serde_json::from_slice(&r.body).unwrap_or_default();
         let name = if found.name.is_empty() { shown } else { format!("{} · {shown}", found.name) };
         *c.secret.lk() = t.secret.clone();
-        if status.paired && t.secret.is_none() { open_main(&c); return }
+        if status.paired && t.secret.is_none() {
+            // Accepted: from now on this is the computer remembered.
+            c.pending.lk().take();
+            remember(&c, |sv| if moved { sv.moved_to(&t.host, &found.name) } else { sv.choose(&t.host, &found.name) });
+            open_main(&c);
+            return;
+        }
+        // Not remembered yet: that waits until pairing works (`pair`).
+        *c.pending.lk() = Some((t.host.clone(), found.name.clone()));
         show_pair(&c, name, status.password, t.secret.is_some());
         // The QR code without a password needs no typing at all.
         if t.secret.is_some() && !status.password { pair(&c, String::new(), String::new()) }
@@ -457,7 +494,11 @@ fn pair(c: &C, code: String, password: String) {
         match r.as_ref().map(protocol::pair_result) {
             Ok(PairResult::Paired(token)) => {
                 c.secret.lk().take();
-                remember(&c, |sv| sv.session = Some(token));
+                // Paired: this computer (the one the client talks to) is now the one remembered, with its sign-in.
+                let pending = c.pending.lk().take();
+                let host = client.host.clone();
+                let name = pending.filter(|(h, _)| *h == host).map(|(_, n)| n).unwrap_or_default();
+                remember(&c, |sv| { sv.choose(&host, &name); sv.session = Some(token); });
                 open_main(&c);
             }
             Ok(PairResult::Error { text, retry_with_pin }) => {
@@ -479,6 +520,7 @@ fn other_computer(c: &C) {
     stop_flag(&c.mic_on);
     stop_flag(&c.cam_on);
     c.secret.lk().take();
+    c.pending.lk().take();
     keep_awake(c);
     search(c);
 }
@@ -500,9 +542,10 @@ fn open_main(c: &C) {
 /// Back on the pairing page: this phone was unpaired on the computer.
 fn pair_again(c: &C) {
     c.main_turn.fetch_add(1, Ordering::Relaxed);
+    c.pending.lk().take();
     remember(c, |sv| sv.session = None);
     if let Some(cl) = client(c) { cl.set_cookie("rp_session", None) }
-    let name = { let sv = c.saved.lk(); if sv.name.is_empty() { address::shown(&sv.host) } else { sv.name.clone() } };
+    let name = { let sv = c.saved.lk(); if sv.name.is_empty() { address::shown(&sv.host) } else { format!("{} · {}", sv.name, address::shown(&sv.host)) } };
     show_pair(c, name, false, false);
     let c2 = c.clone();
     spawn(move || {
@@ -546,10 +589,21 @@ fn show_view(c: &C, v: RemoteView) {
     if let NowShowing::Slide { picture: true, .. } = now && c.picture_version.swap(version, Ordering::Relaxed) != version {
         let c2 = c.clone();
         spawn(move || {
-            let Some(cl) = client(&c2) else { return };
-            if let Ok(r) = cl.get(&format!("/remote/live-slide?w=960&v={version}")) && r.ok() && let Some(px) = decode_jpeg(&r.body) {
-                ui(&c2, move |w| w.global::<S>().set_now_image(Image::from_rgba8(px)));
+            let still = || c2.picture_version.load(Ordering::Relaxed) == version;
+            // Asked again a few times: one failed answer (weak Wi-Fi, or the computer busy drawing) must not leave
+            // the slide before's picture under the new label. A newer screen change stops this one.
+            for tries in 0..3 {
+                if tries > 0 { std::thread::sleep(Duration::from_millis(1500)) }
+                if !still() { return }
+                let Some(cl) = client(&c2) else { break };
+                if let Ok(r) = cl.get(&format!("/remote/live-slide?w=960&v={version}")) && r.ok() && let Some(px) = decode_jpeg(&r.body) {
+                    // A late answer for an older screen is dropped, so it never covers the newer picture.
+                    if still() { ui(&c2, move |w| w.global::<S>().set_now_image(Image::from_rgba8(px))) }
+                    return;
+                }
             }
+            // None came: forget the mark (unless a newer one took its place), so the next update asks again.
+            let _ = c2.picture_version.compare_exchange(version, u64::MAX, Ordering::Relaxed, Ordering::Relaxed);
         });
     }
     // Drawing: what the computer allows, the room's shape, and which of this phone's lines are still up. An open
@@ -710,7 +764,9 @@ fn draw_open(c: &C) {
             let (bw, bh) = *c2.draw_box.lk();
             let shape = c2.view.lk().as_ref().map_or(16.0 / 9.0, |v| v.shape());
             let w = if bw >= 1.0 { (bw * 1.5).clamp(160.0, 720.0) } else { 480.0 } as u32;
-            let h = if bh >= 1.0 && bw >= 1.0 { (w as f32 * bh / bw).max(1.0) } else { (w as f32 / shape).max(1.0) } as u32;
+            // Capped too, so no shape or box size can ask for a picture too big to hold.
+            // (max then min, not clamp: an odd NaN still gives 1, as before.)
+            let h = if bh >= 1.0 && bw >= 1.0 { (w as f32 * bh / bw).max(1.0).min(2160.0) } else { (w as f32 / shape).max(1.0).min(2160.0) } as u32;
             let px = draw::paint(&c2.pad.lk().strokes, w, h, now, fade_secs);
             let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&px, w, h);
             ui(&c2, move |win| win.global::<S>().set_draw_ink(Image::from_rgba8_premultiplied(buf)));
@@ -808,17 +864,34 @@ fn stage_loop(c: &C, turn: u64) {
 fn fetch_stage_pictures(c: &C, v: &StageView) {
     for cell in v.cells.iter().filter(|x| x.kind == "picture") {
         let src = if cell.src == "live" { "live" } else { "next" }.to_string();
-        let have = c.stage_pics.lk().get(&src).map(|(ver, _)| *ver);
-        if have == Some(v.version) { continue }
         let (c2, version) = (c.clone(), v.version);
-        // Marked as asked for, so it is asked once.
-        if let Some(e) = c.stage_pics.lk().get_mut(&src) { e.0 = version }
+        // Marked as asked for, so it is asked once (also while the first picture is still on its way).
+        {
+            let mut asked = c.stage_asked.lk();
+            if asked.get(&src) == Some(&version) { continue }
+            asked.insert(src.clone(), version);
+        }
         spawn(move || {
-            let Some(cl) = client(&c2) else { return };
-            if let Ok(r) = cl.get(&format!("/stage-view/{src}.jpg?w=640&v={version}")) && r.ok() && let Some(px) = decode_jpeg(&r.body) {
-                c2.stage_pics.lk().insert(src, (version, px));
-                draw_stage(&c2);
+            let still = || c2.stage_asked.lk().get(&src) == Some(&version);
+            // Asked again a few times, so one failed answer does not leave the worship leader a slide behind.
+            for tries in 0..3 {
+                if tries > 0 { std::thread::sleep(Duration::from_millis(1500)) }
+                if !still() { return }
+                let Some(cl) = client(&c2) else { break };
+                if let Ok(r) = cl.get(&format!("/stage-view/{src}.jpg?w=640&v={version}")) && r.ok() && let Some(px) = decode_jpeg(&r.body) {
+                    {
+                        // Only the newest asked-for picture goes up: a late answer for an older screen is dropped.
+                        let asked = c2.stage_asked.lk();
+                        if asked.get(&src) != Some(&version) { return }
+                        c2.stage_pics.lk().insert(src.clone(), (version, px));
+                    }
+                    draw_stage(&c2);
+                    return;
+                }
             }
+            // None came: forget the mark (unless a newer one took its place), so the next stage update asks again.
+            let mut asked = c2.stage_asked.lk();
+            if asked.get(&src) == Some(&version) { asked.remove(&src); }
         });
     }
 }
@@ -939,6 +1012,17 @@ fn mic_toggle(c: &C) {
     }, |c| ui(c, |w| { let st = w.global::<S>(); st.set_mic_note(w.global::<Say>().invoke_no_microphone()); }));
 }
 
+/// A number this run of the app sends with each piece of sound, so the computer tells this phone's pages apart
+/// (`from`). Made once per run: Stop then Start again keeps it, so the computer does not turn the phone away while
+/// its last piece still holds the microphone.
+fn mic_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos());
+        format!("a{:x}{:x}", nanos % (1u128 << 64), std::process::id())
+    })
+}
+
 fn mic_run(c: &C) {
     let flag = Arc::new(AtomicBool::new(true));
     *c.mic_on.lk() = Some(flag.clone());
@@ -958,7 +1042,7 @@ fn mic_run(c: &C) {
         if samples.is_empty() { continue }
         let level = protocol::peak(&samples);
         let Some(cl) = client(c) else { break };
-        let path = format!("/stage-view/mic/sound?rate={}", m.rate);
+        let path = format!("/stage-view/mic/sound?rate={}&from={}", m.rate, mic_id());
         let answer = cl.post_bytes(&path, "application/octet-stream", &protocol::pcm_bytes(&samples));
         let note = answer.ok().map(|r| serde_json::from_slice::<protocol::MicAnswer>(&r.body).unwrap_or_default());
         ui(c, move |w| {
@@ -987,31 +1071,63 @@ fn cam_toggle(c: &C, name: String) {
 }
 
 fn cam_start(c: &C, typed: String) {
+    // Marked as on before the computer is asked: a second tap meanwhile stops this start instead of opening a
+    // second camera, and Stop or a flip can always reach it.
+    let flag = Arc::new(AtomicBool::new(true));
+    {
+        let mut on = c.cam_on.lk();
+        if on.is_some() { return }
+        *on = Some(flag.clone());
+    }
+    keep_awake(c);
     let c2 = c.clone();
     say(c, |w| w.invoke_camera_name(), move |_, fallback| {
         let c = c2;
-        let Some(cl) = client(&c) else { return };
+        let Some(cl) = client(&c) else { cam_release(&c, &flag); return };
         let info: protocol::CameraInfo = cl.get("/camera/info").ok().and_then(|r| serde_json::from_slice(&r.body).ok()).unwrap_or_default();
-        if !info.paired { pair_again(&c); return }
+        if !info.paired { cam_release(&c, &flag); pair_again(&c); return }
         let name = protocol::camera_name(&typed, info.name.as_deref().unwrap_or(&fallback));
         remember(&c, |sv| sv.camera_name = name.clone());
         let shown = name.clone();
         ui(&c, move |w| w.global::<S>().set_cam_name(s(shown)));
         let want = if info.width > 0 { (info.width, info.height) } else { (1280, 720) };
-        cam_run(&c, &cl, name, want, info.fps.clamp(1, 60));
+        cam_run(&c, &cl, flag, name, want, info.fps.clamp(1, 60));
     });
 }
 
-fn cam_run(c: &C, cl: &Client, name: String, want: (u32, u32), fps: u32) {
-    let flag = Arc::new(AtomicBool::new(true));
-    *c.cam_on.lk() = Some(flag.clone());
+/// A camera start that ends: its place is given up, unless a newer start already took it.
+fn cam_release(c: &C, flag: &Arc<AtomicBool>) {
+    let mut cur = c.cam_on.lk();
+    if cur.as_ref().is_some_and(|f| Arc::ptr_eq(f, flag)) { cur.take(); }
+    drop(cur);
     keep_awake(c);
+}
+
+/// Counts one open Camera-tab camera while it lives (also if the loop stops with a problem).
+struct CamOpen<'a>(&'a AtomicU64);
+impl Drop for CamOpen<'_> { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::Relaxed); } }
+
+fn cam_run(c: &C, cl: &Client, flag: Arc<AtomicBool>, name: String, want: (u32, u32), fps: u32) {
+    // The camera before (a flip, or Stop then Start) may still be closing: its loop can be waiting a few seconds
+    // on a slow answer (up to 8 s for the tally light). Opening this one first would let Android take the camera
+    // away from the new one.
+    let until = Instant::now() + Duration::from_secs(10);
+    while c.cam_open.load(Ordering::Relaxed) > 0 && flag.load(Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Stopped while it was starting.
+    if !flag.load(Ordering::Relaxed) { cam_release(c, &flag); return }
+    let busy = c.cam_open.load(Ordering::Relaxed) > 0;
+    c.cam_open.fetch_add(1, Ordering::Relaxed);
+    let open = CamOpen(&c.cam_open);
     let back = c.saved.lk().back_camera;
-    let cam = match camera::Camera::open(back, want) {
+    let opened = if busy { Err(String::new()) } else { camera::Camera::open(back, want) };
+    let cam = match opened {
         Ok(cam) => cam,
         Err(_) => {
-            c.cam_on.lk().take();
-            keep_awake(c);
+            drop(open);
+            cam_release(c, &flag);
+            if c.cam_on.lk().is_some() { return }
             ui(c, |w| { let st = w.global::<S>(); st.set_cam_on(false); st.set_cam_note(w.global::<Say>().invoke_camera_failed()); });
             return;
         }
@@ -1068,10 +1184,10 @@ fn cam_run(c: &C, cl: &Client, name: String, want: (u32, u32), fps: u32) {
     if let Some(mut sk) = sock { sk.close() }
     let lost = cam.lost();
     drop(cam);
-    let mut cur = c.cam_on.lk();
-    if cur.as_ref().is_some_and(|f| Arc::ptr_eq(f, &flag)) { cur.take(); }
-    drop(cur);
-    keep_awake(c);
+    drop(open);
+    cam_release(c, &flag);
+    // A newer start (a flip) owns the Camera tab now: its button and light are left alone.
+    if c.cam_on.lk().is_some() { return }
     ui(c, move |w| {
         let st = w.global::<S>();
         st.set_cam_on(false); st.set_cam_light(s("")); st.set_cam_text(s(""));

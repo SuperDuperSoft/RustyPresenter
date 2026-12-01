@@ -166,12 +166,15 @@ fn stage_json_of(app: &App, state: &mut StageState, live: &crate::app::LiveView)
         });
         let (kind, extra) = match &c.content {
             CellContent::Empty => return None,
-            CellContent::Picture { caption, .. } | CellContent::Text { caption, .. } | CellContent::Designed { caption, .. } if let Some(src) = picture_of(c) => ("picture", json!({ "caption": caption, "src": src })),
+            CellContent::Picture { caption, .. } | CellContent::Text { caption, .. } | CellContent::Designed { caption, .. } if let Some(src) = picture_of(c) => {
+                let which = if src == "live" { Which::Live } else { Which::Next };
+                ("picture", json!({ "caption": caption, "src": src, "key": picture_key(app, which) }))
+            }
             CellContent::Text { text, dim, caption, red } => ("text", json!({ "text": text, "dim": dim, "caption": caption, "red": red })),
             CellContent::Picture { caption, .. } => ("text", json!({ "text": stage::strings::slide_picture(), "caption": caption })),
             CellContent::Designed { words, caption, .. } => ("text", json!({ "text": words, "caption": caption })),
             CellContent::Message { text } => ("message", json!({ "text": text })),
-            CellContent::NextPicture { caption } => ("picture", json!({ "caption": caption, "src": "next" })),
+            CellContent::NextPicture { caption } => ("picture", json!({ "caption": caption, "src": "next", "key": picture_key(app, Which::Next) })),
             CellContent::Shape { shape } => ("shape", json!({ "shape": shape })),
             // A chord sheet: `lines` of [chord, words] for this page; `text` (the chords in brackets) for a phone
             // still showing an older page, which draws it as words.
@@ -184,6 +187,23 @@ fn stage_json_of(app: &App, state: &mut StageState, live: &crate::app::LiveView)
         Some(cell)
     }).collect();
     (json!({ "type": "stage", "background": v.background, "cells": cells, "banner": v.message_fallback, "follow": v.follow_line, "version": live.version }), shows_time)
+}
+
+/// How wide the stage view page asks for its slide pictures (`web/stage-view.js`), and the width when it does not say.
+const PICTURE_WIDTH: u32 = 640;
+
+/// A short key for how picture `which` looks now (what decides its drawing, and its size). It goes in the picture
+/// box's JSON, so a theme or look edit, or a new audience screen shape, that leaves the live version as it was still
+/// sends the phone a new box and so a new picture. No lock may be held here (it reads the data and the live state).
+fn picture_key(app: &App, which: Which) -> String {
+    use std::hash::{Hash, Hasher};
+    let key = match which {
+        Which::Live => crate::ui::thumbs::live_slide_job(app, slide_pictures::size(PICTURE_WIDTH, app.room_canvas())),
+        Which::Next => crate::ui::thumbs::next_slide_job(app, slide_pictures::size(PICTURE_WIDTH, (16, 9))),
+    }.map(|(key, _)| key);
+    let mut h = std::hash::DefaultHasher::new();
+    key.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 /// What an update means for a stage view that holds `live`: whether to draw the stage again. A live view the
@@ -203,16 +223,19 @@ fn takes(update: Result<Update, tokio::sync::broadcast::error::RecvError>, live:
 
 /// Live stage updates: a new view when something it shows changes, and once a second while the layout shows a
 /// clock or a timer; sent only when it differs. The live view comes from the update itself (none is built per
-/// phone). The stream ends when the stage view is turned off or this sign-in is gone.
-async fn events(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+/// phone). The stream ends when the stage view is turned off or this sign-in is gone. A device that opens too many
+/// is answered `503` (the page tries again a few seconds later).
+async fn events(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
     if !allowed(&app, &headers) { return StatusCode::UNAUTHORIZED.into_response() }
+    let Some(turn) = StreamTurn::take(&app, addr.ip()) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     // Subscribed before the first view is read, so no update between the two is missed.
     let rx = app.subscribe();
     let live = LiveUpdate::new(app.live_view());
     let tick = tokio::time::interval(Duration::from_secs(1));
-    // The first tick comes at once and draws the first view; after that a tick draws only while time shows.
-    let start = (app, headers, rx, tick, StageState::default(), String::new(), live, true);
-    let s = stream::unfold(start, |(app, headers, mut rx, mut tick, mut state, mut last, mut live, mut shows_time)| async move {
+    // The first tick comes at once and draws the first view; after that a tick draws only while time shows. The
+    // turn goes with the stream, so it is given back when the stream ends or the device goes away.
+    let start = ((app, turn), headers, rx, tick, StageState::default(), String::new(), live, true);
+    let s = stream::unfold(start, |((app, turn), headers, mut rx, mut tick, mut state, mut last, mut live, mut shows_time)| async move {
         loop {
             let draw = tokio::select! {
                 _ = tick.tick() => shows_time,
@@ -225,11 +248,39 @@ async fn events(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
             let out = view.to_string();
             if out != last {
                 last.clone_from(&out);
-                return Some((Ok::<_, std::convert::Infallible>(Event::default().data(out)), (app, headers, rx, tick, state, last, live, shows_time)));
+                return Some((Ok::<_, std::convert::Infallible>(Event::default().data(out)), ((app, turn), headers, rx, tick, state, last, live, shows_time)));
             }
         }
     });
     Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))).into_response()
+}
+
+/// The most stage view streams open at once, in all and from one device. Every update draws the stage once per
+/// stream, so a device opening thousands would slow the whole app; a device that drops off Wi-Fi may leave a few
+/// behind for a while, hence more than one each.
+const MAX_STREAMS: usize = 64;
+const MAX_STREAMS_EACH: usize = 8;
+
+/// One open stage view stream, counted in `NetState::stage_streams` until it is dropped.
+struct StreamTurn { app: Arc<App>, ip: std::net::IpAddr }
+
+impl StreamTurn {
+    fn take(app: &Arc<App>, ip: std::net::IpAddr) -> Option<StreamTurn> {
+        let mut open = app.net.stage_streams.lock().unwrap_or_else(|e| e.into_inner());
+        if open.values().sum::<usize>() >= MAX_STREAMS || open.get(&ip).is_some_and(|n| *n >= MAX_STREAMS_EACH) { return None }
+        *open.entry(ip).or_default() += 1;
+        Some(StreamTurn { app: app.clone(), ip })
+    }
+}
+
+impl Drop for StreamTurn {
+    fn drop(&mut self) {
+        let mut open = self.app.net.stage_streams.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = open.get_mut(&self.ip) {
+            *n = n.saturating_sub(1);
+            if *n == 0 { open.remove(&self.ip); }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -239,13 +290,13 @@ struct Size { #[serde(default)] w: Option<u32> }
 /// (`slide_pictures`): with no password set, every device on the network may ask.
 async fn next_picture(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<Size>) -> Response {
     if !allowed(&app, &headers) { return StatusCode::UNAUTHORIZED.into_response() }
-    slide_pictures::respond(app, Which::Next, q.w.unwrap_or(640)).await
+    slide_pictures::respond(app, Which::Next, q.w.unwrap_or(PICTURE_WIDTH)).await
 }
 
 /// The slide on the audience screen now as a JPEG, `w` pixels wide, the room's shape (the phone remote's picture).
 async fn live_picture(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<Size>) -> Response {
     if !allowed(&app, &headers) { return StatusCode::UNAUTHORIZED.into_response() }
-    slide_pictures::respond(app, Which::Live, q.w.unwrap_or(640)).await
+    slide_pictures::respond(app, Which::Live, q.w.unwrap_or(PICTURE_WIDTH)).await
 }
 
 #[cfg(test)]
@@ -305,6 +356,29 @@ mod tests {
 
     fn with_cookie(c: &str) -> HeaderMap { let mut h = HeaderMap::new(); h.insert(header::COOKIE, c.parse().unwrap()); h }
 
+    /// The device at 192.168.1.`ip`.
+    fn device(ip: u8) -> ConnectInfo<SocketAddr> { ConnectInfo(([192, 168, 1, ip], 5000).into()) }
+
+    /// S29: one device cannot open stage streams without end (each draws the stage on every update); one it closes
+    /// gives its place back, and another device still gets in.
+    #[tokio::test]
+    async fn a_device_may_open_only_a_few_stage_streams() {
+        let app = test_app();
+        turn_on(&app, None);
+        let mut open = Vec::new();
+        for _ in 0..MAX_STREAMS_EACH {
+            let r = events(State(app.clone()), device(40), HeaderMap::new()).await;
+            assert_eq!(r.status(), StatusCode::OK);
+            open.push(r);
+        }
+        assert_eq!(events(State(app.clone()), device(40), HeaderMap::new()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(events(State(app.clone()), device(41), HeaderMap::new()).await.status(), StatusCode::OK, "another device");
+        open.pop();
+        assert_eq!(events(State(app.clone()), device(40), HeaderMap::new()).await.status(), StatusCode::OK, "a closed one gives its place back");
+        drop(open);
+        assert!(app.net.stage_streams.lock().unwrap().is_empty(), "all given back");
+    }
+
     async fn tally_of(app: &Arc<App>, camera: usize, headers: HeaderMap) -> Value {
         let r = tally(State(app.clone()), headers, Query(TallyAsk { camera: Some(camera) })).await;
         let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
@@ -336,7 +410,7 @@ mod tests {
     async fn off_by_default_then_open_or_behind_a_password() {
         let app = test_app();
         assert!(!allowed(&app, &HeaderMap::new()), "off by default");
-        assert_eq!(events(State(app.clone()), HeaderMap::new()).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(events(State(app.clone()), device(9), HeaderMap::new()).await.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(sign_in(&app, 2, "x").await.0, StatusCode::NOT_FOUND);
         turn_on(&app, None);
         assert!(allowed(&app, &HeaderMap::new()), "no password: open to the church network");
@@ -368,7 +442,7 @@ mod tests {
         let r = status(State(app.clone()), remote.clone()).await;
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!((v["on"].as_bool(), v["allowed"].as_bool(), v["password"].as_bool()), (Some(true), Some(true), Some(false)));
-        assert_eq!(events(State(app.clone()), remote.clone()).await.status(), StatusCode::OK);
+        assert_eq!(events(State(app.clone()), device(9), remote.clone()).await.status(), StatusCode::OK);
         // Nor the stage password: that is for phones that are not paired.
         turn_on(&app, Some("altos"));
         assert!(allowed(&app, &remote) && !allowed(&app, &HeaderMap::new()));
@@ -414,6 +488,16 @@ mod tests {
         app.data().decks.push(deck.clone());
         show(&app, crate::model::ItemKind::Deck { deck_id: deck.id });
         assert_eq!(slide_boxes(&app), [("picture".into(), "live".into()), ("picture".into(), "next".into())], "not \"(slide picture)\"");
+        // Each picture box carries a key for how it looks now: the live and next slides differ, and asking again
+        // with nothing changed gives the same key (the phone keeps its picture).
+        fn keys(app: &App) -> Vec<String> {
+            let v = stage_json(app, &mut StageState::default());
+            v["cells"].as_array().unwrap().iter().filter(|c| c["kind"] == "picture").map(|c| c["key"].as_str().unwrap().to_string()).collect()
+        }
+        let first = keys(&app);
+        assert!(first.len() >= 2);
+        assert_ne!(first[0], first[1]);
+        assert_eq!(keys(&app), first);
         let app = test_app();
         show(&app, crate::model::ItemKind::Design { title: "Welcome".into(), slides: vec![crate::design::Design::default(); 2] });
         assert_eq!(slide_boxes(&app), [("picture".into(), "live".into()), ("picture".into(), "next".into())]);

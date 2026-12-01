@@ -205,6 +205,8 @@ pub enum FetchError {
     RateLimited,
     /// The provider answered but had no text for this passage.
     NotFound,
+    /// The key is known but may not read this Bible (no publisher licence, or its app is gone). Said like `Other`.
+    NotLicensed(String),
     Other(String),
 }
 
@@ -219,7 +221,7 @@ impl FetchError {
             Self::BadKey => tr!("{service} refused the key. Check it in Settings → Bible.", service = provider.label()),
             Self::RateLimited => tr!("{service} says too many lookups. Wait a minute and try again.", service = provider.label()),
             Self::NotFound => tr!("No verses found."),
-            Self::Other(e) => tr!("{translation} lookup failed: {error}.", translation = translation, error = e),
+            Self::Other(e) | Self::NotLicensed(e) => tr!("{translation} lookup failed: {error}.", translation = translation, error = e),
         }
     }
 }
@@ -303,9 +305,23 @@ fn save_key(root: &Path, provider: Provider, key: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Deletes every cache file of one provider. Call with `FILES` held.
+/// Deletes every cache file of one provider. Call with `FILES` held. Goes by file name, not by `SOURCES`, so the text of
+/// a Bible added from a catalog (`youversion-yv~1588.json`) goes too.
 fn clear_cache(root: &Path, provider: Provider) {
-    for src in SOURCES.iter().filter(|s| s.provider == provider) { let _ = std::fs::remove_file(Cache::path(root, provider, src.translation)); }
+    let prefix = format!("{}-", provider.key_name());
+    let Ok(dir) = std::fs::read_dir(root.join("bible-cache")) else { return };
+    for f in dir.flatten() {
+        let name = f.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".json") { let _ = std::fs::remove_file(f.path()); }
+    }
+}
+
+/// Deletes the cached text of one Bible, with every provider, and its pins: for a Bible taken off the list.
+pub fn forget_cache(root: &Path, translation: &str) {
+    let _g = FILES.lock().unwrap();
+    for &p in PROVIDERS { let _ = std::fs::remove_file(Cache::path(root, p, translation)); }
+    PINNED.lock().unwrap().remove(&super::id::normalise_id(translation));
 }
 
 // ---------- cache ----------
@@ -440,12 +456,7 @@ pub async fn lookup(root: &Path, translation: &str, input: &str) -> Result<(Stri
                     Err(e) => {
                         // A refused key: what it fetched may no longer be kept (API.Bible terms §10).
                         if e == FetchError::BadKey { let _g = FILES.lock().unwrap(); clear_cache(root, provider); }
-                        // Asked with the key that comes with the app, and the provider will not give this Bible
-                        // to it: the church's own key is the way, not a look at a key it never typed.
-                        if secrets.own_key(provider).is_none() && !matches!(e, FetchError::Network | FetchError::RateLimited) {
-                            return Err(not_with_built_in(translation, provider));
-                        }
-                        return Err(e.message(translation, provider));
+                        return Err(fetch_error_message(&e, secrets.own_key(provider).is_some(), translation, provider));
                     }
                 };
                 if f.verses.is_empty() { return Err(tr!("No verses found.")); }
@@ -462,20 +473,46 @@ pub async fn lookup(root: &Path, translation: &str, input: &str) -> Result<(Stri
     Ok((canonical(&r, display), out))
 }
 
+/// What a failed fetch tells the operator. Asked with the key that comes with the app, and the provider refused that
+/// key or will not give this Bible to it: the church's own key is the way, not a look at a key it never typed. Any
+/// other failure (a verse that does not exist, a passage too long, the service down) is said as it is.
+fn fetch_error_message(e: &FetchError, own_key: bool, translation: &str, provider: Provider) -> String {
+    if !own_key && matches!(e, FetchError::BadKey | FetchError::NotLicensed(_)) { return not_with_built_in(translation, provider); }
+    e.message(translation, provider)
+}
+
 /// A passage from the cache alone, never the network: what an online Bible can show offline (Nov 5 spec §5).
 /// `None` when any part of it is missing or too old.
-pub fn cached(root: &Path, translation: &str, input: &str) -> Option<Vec<VerseText>> {
-    let src = source_with(translation, &Secrets::load(root))?;
-    let r = parse_reference(input).ok()?;
-    let (policy, display, now) = (src.provider.cache_policy(), display_name(r.book), crate::app::now_secs());
-    let _g = FILES.lock().unwrap();
-    let cache = Cache::load(root, src.provider, translation);
-    let mut out = Vec::new();
-    for part in &r.parts {
-        let e = cache.get(r.book, part, now, policy)?;
-        out.extend(e.verses.iter().map(|(c, v, text)| VerseText { reference: format!("{display} {c}:{v}"), text: text.clone(), id: Some(crate::scripture::VerseId(r.book, *c, *v)), through: None }));
+pub fn cached(root: &Path, translation: &str, input: &str) -> Option<Vec<VerseText>> { CacheReader::new(root).get(translation, input) }
+
+/// `cached` for many passages at once: each Bible's cache file is read once, however many of its passages are asked
+/// for (every saved service at start-up), not once per passage.
+pub struct CacheReader<'a> {
+    root: &'a Path,
+    /// By provider and file name, as `Cache::path` names the file.
+    loaded: BTreeMap<(&'static str, String), Cache>,
+}
+
+impl<'a> CacheReader<'a> {
+    pub fn new(root: &'a Path) -> Self { Self { root, loaded: BTreeMap::new() } }
+
+    /// As `cached`.
+    pub fn get(&mut self, translation: &str, input: &str) -> Option<Vec<VerseText>> {
+        let root = self.root;
+        let src = source_with(translation, &Secrets::load(root))?;
+        let r = parse_reference(input).ok()?;
+        let (policy, display, now) = (src.provider.cache_policy(), display_name(r.book), crate::app::now_secs());
+        let cache = self.loaded.entry((src.provider.key_name(), super::id::file_stem(translation))).or_insert_with(|| {
+            let _g = FILES.lock().unwrap();
+            Cache::load(root, src.provider, translation)
+        });
+        let mut out = Vec::new();
+        for part in &r.parts {
+            let e = cache.get(r.book, part, now, policy)?;
+            out.extend(e.verses.iter().map(|(c, v, text)| VerseText { reference: format!("{display} {c}:{v}"), text: text.clone(), id: Some(crate::scripture::VerseId(r.book, *c, *v)), through: None }));
+        }
+        Some(out)
     }
-    Some(out)
 }
 
 /// Puts one passage of `text` in the cache, as a fetch would (tests of what the app does offline).
@@ -701,6 +738,52 @@ mod tests {
         clear_cache(&root, Provider::ApiBible);
         assert!(!Cache::path(&root, Provider::ApiBible, "CSB").exists());
         assert!(Cache::path(&root, Provider::YouVersion, "CSB").exists());
+    }
+
+    #[test]
+    fn catalog_bible_caches_go_with_their_provider() {
+        let root = crate::store::test_dir();
+        assert!(cache_file(&root, Provider::YouVersion, "yv:1588"));
+        assert!(cache_file(&root, Provider::Esv, "ESV"));
+        clear_cache(&root, Provider::YouVersion);
+        assert!(!root.join("bible-cache/youversion-yv~1588.json").exists(), "a catalog Bible is not in SOURCES");
+        assert!(Cache::path(&root, Provider::Esv, "ESV").exists());
+        assert!(cache_file(&root, Provider::YouVersion, "yv:1588"));
+        assert!(cache_file(&root, Provider::YouVersion, "yv:89"));
+        save_key(&root, Provider::YouVersion, "new").unwrap();
+        assert!(!Cache::path(&root, Provider::YouVersion, "yv:1588").exists(), "a new key deletes it");
+        assert!(cache_file(&root, Provider::YouVersion, "yv:1588"));
+        assert!(cache_file(&root, Provider::YouVersion, "yv:89"));
+        forget_cache(&root, "yv:1588");
+        assert!(!Cache::path(&root, Provider::YouVersion, "yv:1588").exists(), "removed from the list");
+        assert!(Cache::path(&root, Provider::YouVersion, "yv:89").exists(), "other Bibles kept");
+        assert!(Cache::path(&root, Provider::Esv, "ESV").exists());
+    }
+
+    #[test]
+    fn only_a_refused_key_or_licence_sends_the_church_for_its_own_key() {
+        let yv = Provider::YouVersion;
+        let built_in = |e: FetchError| fetch_error_message(&e, false, "NIV", yv);
+        let sent = not_with_built_in("NIV", yv);
+        assert_eq!(built_in(FetchError::BadKey), sent);
+        assert_eq!(built_in(FetchError::NotLicensed("x".into())), sent);
+        assert_eq!(built_in(FetchError::NotFound), "No verses found.", "a verse that does not exist is not a key problem");
+        assert!(built_in(FetchError::Other("the service answered 500".into())).contains("500"));
+        assert!(built_in(FetchError::Network).contains("internet"));
+        let own = fetch_error_message(&FetchError::NotLicensed("accept the licence".into()), true, "NIV", yv);
+        assert!(own.contains("accept the licence"), "{own}");
+    }
+
+    #[test]
+    fn a_cache_reader_reads_each_file_once() {
+        let root = crate::store::test_dir();
+        assert!(cache_file(&root, Provider::Esv, "ESV"));
+        let mut reader = CacheReader::new(&root);
+        assert!(reader.get("ESV", "John 3:16").is_some());
+        std::fs::remove_file(Cache::path(&root, Provider::Esv, "ESV")).unwrap();
+        assert!(reader.get("ESV", "John 3:16").is_some(), "kept from the first read");
+        assert_eq!(reader.get("ESV", "John 3:17"), None);
+        assert_eq!(cached(&root, "ESV", "John 3:16"), None, "a new reader reads the file again");
     }
 
     #[test]

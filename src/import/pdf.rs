@@ -3,14 +3,15 @@ use super::{CANCELLED, strings::*};
 use crate::platform::tools;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use pdfium_render::prelude::{PdfColor, PdfDocument, PdfRenderConfig, Pdfium, PdfiumError};
-use std::{fs::File, io::{BufWriter, Read}, path::{Path, PathBuf}, time::Duration};
+use std::{fs::File, io::{BufWriter, Read}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-const PAGE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Opening a document and reading its page sizes gets this many page timeouts: it is not per page, and a false alarm
-/// ends the renderer until the app restarts.
-const OPEN_TIMEOUT_PAGES: u32 = 6;
+/// Generous: a big scan or a busy laptop (streaming, waking from sleep) can take several seconds over one page, and a
+/// timeout fails the whole import.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Opening a document and reading its page sizes gets this many page timeouts: it is not per page.
+const OPEN_TIMEOUT_PAGES: u32 = 4;
 const WIDTH: u32 = 1920;
 const MAX_HEIGHT: u32 = 2160;
 const RATIO_SLACK: f32 = 0.01;
@@ -38,9 +39,10 @@ pub trait PdfBackend {
     fn open<'a>(&'a mut self, pdf: &Path) -> Result<Box<dyn PdfDoc + 'a>, String>;
 }
 
-/// The slide image size for pages of this shape: the global rule of Plan 4.
+/// The slide image size for pages of this shape: the global rule of Plan 4. Never below 2 pixels a side, so a very
+/// long thin page from a picked PDF still makes a picture.
 pub fn output_size(ratio: f32) -> (u32, u32) {
-    let even = |n: f32| (n / 2.0).round() as u32 * 2;
+    let even = |n: f32| ((n / 2.0).round() as u32 * 2).max(2);
     let height = even(WIDTH as f32 / ratio);
     if height <= MAX_HEIGHT { (WIDTH, height) } else { (even(MAX_HEIGHT as f32 * ratio), MAX_HEIGHT) }
 }
@@ -49,28 +51,44 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() <= b * RATIO_SLACK
 }
 
+/// What shape a PDF's pages should have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// A PDF the operator picked: any page shape is fine, a bulletin in A4 or Letter included.
+    Any,
+    /// LibreOffice made it and the file did not say its slide size. A paper-shaped or tall page means LibreOffice
+    /// did not understand the slides and made a text document instead.
+    Slides,
+    /// LibreOffice made it from a presentation whose slides have this width / height.
+    Ratio(f32),
+}
+
 /// The ratio of a PDF's pages, or why they cannot be used.
-pub fn check_pages(sizes: &[(f32, f32)], expected_ratio: Option<f32>) -> Result<f32, String> {
-    let cannot_read = || Err(lo_cannot_read());
+pub fn check_pages(sizes: &[(f32, f32)], shape: Shape) -> Result<f32, String> {
+    // LibreOffice never saw a PDF the operator picked, so do not name it.
+    let cannot_read = || Err(if shape == Shape::Any { pdf_cannot_open() } else { lo_cannot_read() });
     let Some(first) = sizes.first() else { return Err(pdf_no_slides()) };
-    if sizes.iter().any(|(w, h)| *w <= 0.0 || *h <= 0.0) {
+    if sizes.iter().any(|(w, h)| !(*w > 0.0 && *h > 0.0 && w.is_finite() && h.is_finite())) {
         return cannot_read();
     }
     let ratio = first.0 / first.1;
     if sizes.iter().any(|(w, h)| !near(w / h, ratio)) {
         return Err(pdf_mixed_sizes());
     }
-    let good = match expected_ratio {
-        Some(expected) => near(ratio, expected),
-        None => ratio >= 1.0 && !PAPER_RATIOS.iter().any(|paper| near(ratio, *paper)),
+    let good = match shape {
+        Shape::Any => true,
+        Shape::Ratio(expected) => near(ratio, expected),
+        Shape::Slides => ratio >= 1.0 && !PAPER_RATIOS.iter().any(|paper| near(ratio, *paper)),
     };
     if good { Ok(ratio) } else { cannot_read() }
 }
 
 struct Job {
+    /// Numbers the jobs in queue order, so a late "stuck" never overrules the thread saying it finished this one.
+    seq: u64,
     pdf: PathBuf,
     out_dir: PathBuf,
-    expected_ratio: Option<f32>,
+    shape: Shape,
     cancel: CancellationToken,
     reply: mpsc::UnboundedSender<Reply>,
 }
@@ -84,11 +102,30 @@ enum Reply {
     Done(Result<Vec<PathBuf>, String>),
 }
 
+/// How the `pdfium` thread is doing, shared between it and the renderer.
+#[derive(Clone, Copy, Debug, Default)]
+struct Health {
+    /// The last job the thread finished (or skipped).
+    finished: u64,
+    /// A page ran past its time limit. A pdfium call cannot be interrupted, but a slow page does end: the thread
+    /// clears this when it finishes the job, so one slow page does not stop imports for the rest of the service.
+    stuck: bool,
+    /// The thread is gone (it panicked, or stopped taking jobs). Nothing clears this.
+    gone: bool,
+}
+
+impl Health {
+    fn down(&self) -> bool {
+        self.stuck || self.gone
+    }
+}
+
 pub struct PdfRenderer {
-    jobs: std::sync::mpsc::Sender<Job>,
-    /// A pdfium call cannot be interrupted, so a stuck thread stays stuck until the app restarts. Renders queued
-    /// behind the stuck one watch this, so they fail as soon as it is set rather than when their own wait runs out.
-    dead: watch::Sender<bool>,
+    /// The last job number handed out, and the queue. Locked together so job numbers follow the queue order.
+    jobs: Mutex<(u64, std::sync::mpsc::Sender<Job>)>,
+    /// Renders queued behind a stuck one watch this, so they fail as soon as it is set rather than when their own
+    /// wait runs out.
+    health: Arc<watch::Sender<Health>>,
     page_timeout: Duration,
 }
 
@@ -97,10 +134,12 @@ impl PdfRenderer {
         let candidates = tools::pdfium_candidates(data_dir);
         let (bound, ready) = std::sync::mpsc::channel();
         let (jobs, queue) = std::sync::mpsc::channel();
+        let health = Arc::new(watch::Sender::new(Health::default()));
+        let shared = health.clone();
         let thread = std::thread::Builder::new().name("pdfium".to_string()).spawn(move || match bind(&candidates) {
             Ok(pdfium) => {
                 let _ = bound.send(Ok(()));
-                serve(pdfium, queue);
+                serve(pdfium, queue, &shared);
             }
             Err(e) => {
                 let _ = bound.send(Err(e));
@@ -108,33 +147,52 @@ impl PdfRenderer {
         });
         thread.map_err(|_| pdfium_missing())?;
         ready.recv().map_err(|_| pdfium_missing())??;
-        Ok(PdfRenderer { jobs, dead: watch::Sender::new(false), page_timeout: PAGE_TIMEOUT })
+        Ok(PdfRenderer { jobs: Mutex::new((0, jobs)), health, page_timeout: PAGE_TIMEOUT })
     }
 
     /// Runs `backend` on the renderer's thread, with this time limit per page. For fakes.
     pub fn with_backend(backend: Box<dyn PdfBackend + Send>, page_timeout: Duration) -> PdfRenderer {
         let (jobs, queue) = std::sync::mpsc::channel();
-        let thread = std::thread::Builder::new().name("pdfium".to_string()).spawn(move || serve(backend, queue));
+        let health = Arc::new(watch::Sender::new(Health::default()));
+        let shared = health.clone();
+        let thread = std::thread::Builder::new().name("pdfium".to_string()).spawn(move || serve(backend, queue, &shared));
         drop(thread);
-        PdfRenderer { jobs, dead: watch::Sender::new(false), page_timeout }
+        PdfRenderer { jobs: Mutex::new((0, jobs)), health, page_timeout }
     }
 
-    fn stuck(&self) -> Result<Vec<PathBuf>, String> {
-        self.dead.send_replace(true);
+    /// Job `seq` ran past its time limit. If the thread has finished it meanwhile, the thread is fine: nothing is set.
+    fn stuck(&self, seq: u64) -> Result<Vec<PathBuf>, String> {
+        self.health.send_if_modified(|h| {
+            let late = h.finished < seq && !h.stuck;
+            if late {
+                h.stuck = true;
+            }
+            late
+        });
+        Err(pdfium_stuck())
+    }
+
+    /// The thread is gone for good: it panicked, or stopped taking jobs.
+    fn gone(&self) -> Result<Vec<PathBuf>, String> {
+        self.health.send_modify(|h| h.gone = true);
         Err(pdfium_stuck())
     }
 
     /// Renders every page to `out_dir/slide-001.png`…, in order. `progress(done, total)` follows each page.
-    pub async fn render(&self, pdf: PathBuf, out_dir: PathBuf, expected_ratio: Option<f32>, progress: Box<dyn Fn(usize, usize) + Send>, cancel: CancellationToken) -> Result<Vec<PathBuf>, String> {
-        let mut died = self.dead.subscribe();
-        if *died.borrow_and_update() {
+    pub async fn render(&self, pdf: PathBuf, out_dir: PathBuf, shape: Shape, progress: Box<dyn Fn(usize, usize) + Send>, cancel: CancellationToken) -> Result<Vec<PathBuf>, String> {
+        let mut died = self.health.subscribe();
+        if died.borrow_and_update().down() {
             return Err(pdfium_stuck());
         }
         let (reply, mut replies) = mpsc::unbounded_channel();
         let queued = cancel.clone();
-        if self.jobs.send(Job { pdf, out_dir, expected_ratio, cancel, reply }).is_err() {
-            return self.stuck();
-        }
+        let sent = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            jobs.0 += 1;
+            let seq = jobs.0;
+            jobs.1.send(Job { seq, pdf, out_dir, shape, cancel, reply }).ok().map(|_| seq)
+        };
+        let Some(seq) = sent else { return self.gone() };
         let (mut begun, mut opened) = (false, false);
         loop {
             let wait = if opened { self.page_timeout } else { self.page_timeout * OPEN_TIMEOUT_PAGES };
@@ -143,38 +201,44 @@ impl PdfRenderer {
                 // The thread sees the same token when it reaches this job, and skips it.
                 _ = queued.cancelled(), if !begun => return Err(CANCELLED.to_string()),
                 // The render in front got stuck, so this one will never start.
-                _ = async { let _ = died.wait_for(|dead| *dead).await; }, if !begun => return Err(pdfium_stuck()),
+                _ = async { let _ = died.wait_for(Health::down).await; }, if !begun => return Err(pdfium_stuck()),
             };
             match reply {
                 Ok(Some(Reply::Begun)) => begun = true,
                 Ok(Some(Reply::Opened)) => opened = true,
                 Ok(Some(Reply::Page { done, total })) => progress(done, total),
                 Ok(Some(Reply::Done(result))) => return result,
-                Ok(None) => return self.stuck(),
-                Err(_) if !begun && !*self.dead.borrow() => {}
-                Err(_) => return self.stuck(),
+                // The thread dropped the job without an answer: it panicked.
+                Ok(None) => return self.gone(),
+                Err(_) if !begun && !self.health.borrow().down() => {}
+                Err(_) => return self.stuck(seq),
             }
         }
     }
 }
 
-fn serve(mut backend: Box<dyn PdfBackend>, queue: std::sync::mpsc::Receiver<Job>) {
+fn serve(mut backend: Box<dyn PdfBackend>, queue: std::sync::mpsc::Receiver<Job>, health: &watch::Sender<Health>) {
     for job in queue {
         // Cancelled while it waited, or its caller gave up on the renderer: do not open the file or make its folder.
         if job.cancel.is_cancelled() || job.reply.is_closed() {
             let _ = job.reply.send(Reply::Done(Err(CANCELLED.to_string())));
-            continue;
+        } else {
+            let _ = job.reply.send(Reply::Begun);
+            let result = render_job(backend.as_mut(), &job);
+            let _ = job.reply.send(Reply::Done(result));
         }
-        let _ = job.reply.send(Reply::Begun);
-        let result = render_job(backend.as_mut(), &job);
-        let _ = job.reply.send(Reply::Done(result));
+        // Getting here proves the thread is alive, so a slow page that was taken for stuck stops blocking imports.
+        health.send_modify(|h| {
+            h.finished = job.seq;
+            h.stuck = false;
+        });
     }
 }
 
 fn render_job(backend: &mut dyn PdfBackend, job: &Job) -> Result<Vec<PathBuf>, String> {
     let doc = backend.open(&job.pdf)?;
     let sizes = doc.page_sizes();
-    let size = output_size(check_pages(&sizes, job.expected_ratio)?);
+    let size = output_size(check_pages(&sizes, job.shape)?);
     std::fs::create_dir_all(&job.out_dir).map_err(|e| {
         eprintln!("pdfium: {}: {e}", job.out_dir.display());
         slide_not_saved()
@@ -283,39 +347,56 @@ mod tests {
     }
 
     #[test]
+    fn output_size_never_reaches_zero() {
+        assert_eq!(output_size(5000.0), (1920, 2));
+        assert_eq!(output_size(0.0001), (2, 2160));
+    }
+
+    #[test]
     fn no_pages_rejected() {
-        assert_eq!(check_pages(&[], None), Err("This presentation has no slides.".to_string()));
+        assert_eq!(check_pages(&[], Shape::Slides), Err("This presentation has no slides.".to_string()));
     }
 
     #[test]
     fn zero_sized_page_rejected() {
-        assert_eq!(check_pages(&[(0.0, 0.0)], None), Err("LibreOffice couldn't read this presentation.".to_string()));
+        assert_eq!(check_pages(&[(0.0, 0.0)], Shape::Slides), Err("LibreOffice couldn't read this presentation.".to_string()));
+        assert_eq!(check_pages(&[(0.0, 0.0)], Shape::Any), Err("This PDF can't be opened. If it has a password, remove it and import again.".to_string()), "a picked PDF does not blame LibreOffice");
+        assert!(check_pages(&[(f32::NAN, 540.0)], Shape::Any).is_err());
+    }
+
+    /// A PDF the operator picked can be any shape: a Letter or A4 bulletin, either way round.
+    #[test]
+    fn a_picked_pdf_may_be_paper_shaped_or_tall() {
+        for size in [(612.0, 792.0), (595.0, 842.0), (842.0, 595.0), (792.0, 612.0), (540.0, 960.0)] {
+            assert_eq!(check_pages(&[size], Shape::Any), Ok(size.0 / size.1), "{size:?}");
+        }
+        assert_eq!(check_pages(&[W, (800.0, 600.0)], Shape::Any), Err("This presentation mixes slide sizes, which RustyPresenter can't show.".to_string()));
     }
 
     #[test]
     fn mixed_page_sizes_rejected() {
-        assert_eq!(check_pages(&[W, (800.0, 600.0)], None), Err("This presentation mixes slide sizes, which RustyPresenter can't show.".to_string()));
-        assert_eq!(check_pages(&[W, (960.0, 545.0)], None), Ok(960.0 / 540.0), "under 1% apart");
+        assert_eq!(check_pages(&[W, (800.0, 600.0)], Shape::Slides), Err("This presentation mixes slide sizes, which RustyPresenter can't show.".to_string()));
+        assert_eq!(check_pages(&[W, (960.0, 545.0)], Shape::Slides), Ok(960.0 / 540.0), "under 1% apart");
     }
 
     #[test]
     fn a4_without_expected_ratio_rejected() {
         for size in [(842.0, 595.0), (792.0, 612.0)] {
-            assert_eq!(check_pages(&[size], None), Err("LibreOffice couldn't read this presentation.".to_string()), "{size:?}");
+            assert_eq!(check_pages(&[size], Shape::Slides), Err("LibreOffice couldn't read this presentation.".to_string()), "{size:?}");
         }
     }
 
     #[test]
     fn portrait_rejected() {
-        assert_eq!(check_pages(&[(595.0, 842.0)], None), Err("LibreOffice couldn't read this presentation.".to_string()));
-        assert_eq!(check_pages(&[(540.0, 960.0)], None), Err("LibreOffice couldn't read this presentation.".to_string()));
+        assert_eq!(check_pages(&[(595.0, 842.0)], Shape::Slides), Err("LibreOffice couldn't read this presentation.".to_string()));
+        assert_eq!(check_pages(&[(540.0, 960.0)], Shape::Slides), Err("LibreOffice couldn't read this presentation.".to_string()));
     }
 
     #[test]
     fn ratio_must_match_expected() {
-        assert_eq!(check_pages(&[W], Some(4.0 / 3.0)), Err("LibreOffice couldn't read this presentation.".to_string()));
-        assert_eq!(check_pages(&[W], Some(16.0 / 9.0)), Ok(960.0 / 540.0));
-        assert_eq!(check_pages(&[(842.0, 595.0)], Some(842.0 / 595.0)), Ok(842.0 / 595.0), "an A4 deck was asked for");
+        assert_eq!(check_pages(&[W], Shape::Ratio(4.0 / 3.0)), Err("LibreOffice couldn't read this presentation.".to_string()));
+        assert_eq!(check_pages(&[W], Shape::Ratio(16.0 / 9.0)), Ok(960.0 / 540.0));
+        assert_eq!(check_pages(&[(842.0, 595.0)], Shape::Ratio(842.0 / 595.0)), Ok(842.0 / 595.0), "an A4 deck was asked for");
     }
 
     struct Fake {
@@ -325,12 +406,14 @@ mod tests {
         unsaved_on: Option<usize>,
         fail_on: Option<usize>,
         cancel_after: Option<(usize, CancellationToken)>,
+        /// The next page drawn takes this long, once.
+        slow_once: Mutex<Option<Duration>>,
         rendered: Arc<Mutex<Vec<(usize, (u32, u32))>>>,
     }
 
     impl Fake {
         fn new(pages: usize) -> Fake {
-            Fake { sizes: vec![W; pages], stuck_on: None, panic_on: None, unsaved_on: None, fail_on: None, cancel_after: None, rendered: Arc::default() }
+            Fake { sizes: vec![W; pages], stuck_on: None, panic_on: None, unsaved_on: None, fail_on: None, cancel_after: None, slow_once: Mutex::new(None), rendered: Arc::default() }
         }
     }
 
@@ -354,6 +437,10 @@ mod tests {
             }
             if self.0.stuck_on == Some(index) {
                 std::thread::sleep(Duration::from_secs(60));
+            }
+            let slow = self.0.slow_once.lock().unwrap().take();
+            if let Some(slow) = slow {
+                std::thread::sleep(slow);
             }
             if self.0.fail_on == Some(index) {
                 return Err(PageError::Render("bad page".to_string()));
@@ -388,7 +475,7 @@ mod tests {
     }
 
     async fn run(r: &PdfRenderer, dir: &Dir, cancel: CancellationToken) -> Result<Vec<PathBuf>, String> {
-        r.render(dir.0.join("in.pdf"), dir.0.clone(), None, Box::new(|_, _| ()), cancel).await
+        r.render(dir.0.join("in.pdf"), dir.0.clone(), Shape::Slides, Box::new(|_, _| ()), cancel).await
     }
 
     #[tokio::test]
@@ -399,7 +486,7 @@ mod tests {
         let r = PdfRenderer::with_backend(Box::new(fake), Duration::from_secs(5));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let note = seen.clone();
-        let pages = r.render(dir.0.join("in.pdf"), dir.0.clone(), Some(16.0 / 9.0), Box::new(move |d, t| note.lock().unwrap().push((d, t))), CancellationToken::new()).await.unwrap();
+        let pages = r.render(dir.0.join("in.pdf"), dir.0.clone(), Shape::Ratio(16.0 / 9.0), Box::new(move |d, t| note.lock().unwrap().push((d, t))), CancellationToken::new()).await.unwrap();
         assert_eq!(pages, ["slide-001.png", "slide-002.png", "slide-003.png"].map(|n| dir.0.join(n)));
         assert!(pages.iter().all(|p| p.exists()));
         assert_eq!(*seen.lock().unwrap(), vec![(1, 3), (2, 3), (3, 3)]);
@@ -494,7 +581,7 @@ mod tests {
         let r = Arc::new(PdfRenderer::with_backend(Box::new(fake), Duration::from_secs(30)));
         let first = r.clone();
         let (pdf, out) = (dir.0.join("in.pdf"), dir.0.join("out"));
-        let front = tokio::spawn(async move { first.render(pdf, out, None, Box::new(|_, _| ()), CancellationToken::new()).await });
+        let front = tokio::spawn(async move { first.render(pdf, out, Shape::Slides, Box::new(|_, _| ()), CancellationToken::new()).await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         let cancel = CancellationToken::new();
         let hit = cancel.clone();
@@ -528,6 +615,19 @@ mod tests {
         let began = Instant::now();
         assert_eq!(run(&r, &dir, CancellationToken::new()).await, Err("The slide converter stopped responding. Restart RustyPresenter and try again.".to_string()));
         assert!(began.elapsed() < Duration::from_millis(100));
+    }
+
+    /// A page slower than the limit fails its own import, but once pdfium finishes that page the next import works:
+    /// one heavy page must not stop imports until the app restarts.
+    #[tokio::test]
+    async fn the_renderer_recovers_after_a_slow_page() {
+        let dir = Dir::new();
+        let fake = Fake::new(1);
+        *fake.slow_once.lock().unwrap() = Some(Duration::from_millis(600));
+        let r = PdfRenderer::with_backend(Box::new(fake), Duration::from_millis(200));
+        assert_eq!(run(&r, &dir, CancellationToken::new()).await, Err("The slide converter stopped responding. Restart RustyPresenter and try again.".to_string()));
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(run(&r, &dir, CancellationToken::new()).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -581,14 +681,14 @@ mod tests {
         let hit = cancel.clone();
         let queued = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            let pending = r.render(pdf.clone(), queued_out.clone(), None, Box::new(|_, _| ()), cancel);
+            let pending = r.render(pdf.clone(), queued_out.clone(), Shape::Slides, Box::new(|_, _| ()), cancel);
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 hit.cancel();
             });
             pending.await
         };
-        let (front, queued) = tokio::join!(r.render(pdf.clone(), front_out, None, Box::new(|_, _| ()), CancellationToken::new()), queued);
+        let (front, queued) = tokio::join!(r.render(pdf.clone(), front_out, Shape::Slides, Box::new(|_, _| ()), CancellationToken::new()), queued);
         assert_eq!(front.unwrap().len(), 1);
         assert_eq!(queued, Err("Cancelled.".to_string()));
         // A third render runs only after the thread has passed the cancelled one.

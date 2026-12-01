@@ -1,14 +1,19 @@
 //! The App's side of "Run in PowerPoint": which show the live item asks for, Next/Back as PowerPoint clicks, and a
 //! thread that keeps the show in line with the live engine and notices what PowerPoint does by itself.
 //! Lock order: the driver first, then `data` → `live`. Nothing takes the driver while holding `data` or `live`.
+//! Commands never wait long on the driver: while PowerPoint starts or ends a show (a minute or more if it hangs),
+//! the live engine handles Next/Back on the pictures and the thread brings PowerPoint in line afterwards.
 use super::{After, Driver, Rect, SlideShowHost, Want};
 use crate::{app::{App, DataPlan}, live::{Change, Command, Envelope, Outcome}, model::{Data, ItemKind}};
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, atomic::{AtomicBool, Ordering}, mpsc};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// How often the thread looks at PowerPoint when nothing woke it.
 const TICK: Duration = Duration::from_millis(500);
+/// How long Next/Back waits for the thread's routine look at PowerPoint (a few milliseconds) to finish. Short:
+/// it waits on the server's or the window's worker thread.
+const COMMAND_WAIT: Duration = Duration::from_millis(300);
 
 /// Held by the App. Empty unless `App::set_show_host` was called (Windows with PowerPoint, or a test).
 #[derive(Default)]
@@ -17,12 +22,25 @@ pub struct Hub {
     wake: Mutex<Option<mpsc::Sender<()>>>,
     /// Clear All: end the show on the next tick.
     close: AtomicBool,
+    /// A driver is installed: read without the driver lock, which a slow PowerPoint can hold for minutes.
+    available: AtomicBool,
+    /// The thread is starting or ending a show: Next/Back do not wait for the driver.
+    slow: AtomicBool,
+    /// A slide of this item was clicked: the thread lets its stopped show start again (`Driver::retry`).
+    retry: Mutex<Option<Uuid>>,
 }
 
 impl Hub {
     fn wake(&self) {
         if let Some(tx) = self.wake.lock().unwrap().as_ref() { let _ = tx.send(()); }
     }
+}
+
+/// Clears `Hub::slow` when the tick ends, whichever way it returns.
+struct SlowGuard<'a>(&'a AtomicBool);
+
+impl Drop for SlowGuard<'_> {
+    fn drop(&mut self) { self.0.store(false, Ordering::SeqCst) }
 }
 
 impl App {
@@ -46,10 +64,27 @@ impl App {
     /// The driver without its thread: tests call `show_tick` themselves.
     pub(crate) fn install_show_host(&self, host: Box<dyn SlideShowHost>) {
         *self.pplive.driver.lock().unwrap() = Some(Driver::new(host));
+        self.pplive.available.store(true, Ordering::SeqCst);
     }
 
     /// Whether this computer can run decks in PowerPoint.
-    pub fn can_run_powerpoint(&self) -> bool { self.pplive.driver.lock().unwrap().is_some() }
+    pub fn can_run_powerpoint(&self) -> bool { self.pplive.available.load(Ordering::SeqCst) }
+
+    /// The driver for Next/Back, or `None` while the thread is busy with PowerPoint (starting or ending a show,
+    /// or PowerPoint slow to answer): then the live engine handles the command and the thread catches up.
+    fn driver_for_command(&self) -> Option<MutexGuard<'_, Option<Driver>>> {
+        let until = Instant::now() + COMMAND_WAIT;
+        loop {
+            if self.pplive.slow.load(Ordering::SeqCst) { return None }
+            match self.pplive.driver.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            if Instant::now() >= until { return None }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     /// What PowerPoint should show for the live item: `None` unless it is a deck set to run in PowerPoint.
     pub(crate) fn show_want(&self) -> Option<Want> {
@@ -82,13 +117,14 @@ impl App {
             Command::Next => true,
             Command::Prev => false,
             Command::Show { item_id, .. } => {
-                // A click on a slide of a show PowerPoint ended starts it again.
-                if let Some(d) = self.pplive.driver.lock().unwrap().as_mut() { d.retry(item_id) }
+                // A click on a slide of a show PowerPoint ended starts it again, on the thread's next look (the
+                // driver may be busy starting PowerPoint, and this must not wait for it).
+                if self.pplive.available.load(Ordering::SeqCst) { *self.pplive.retry.lock().unwrap() = Some(item_id) }
                 return None;
             }
             _ => return None,
         };
-        let mut guard = self.pplive.driver.lock().unwrap();
+        let mut guard = self.driver_for_command()?;
         let driver = guard.as_mut()?;
         let item_id = {
             let live = self.live();
@@ -134,11 +170,18 @@ impl App {
     pub(crate) fn show_tick(&self) {
         let mut guard = self.pplive.driver.lock().unwrap();
         let Some(driver) = guard.as_mut() else { return };
-        if self.pplive.close.swap(false, Ordering::SeqCst) { driver.close() }
+        if let Some(id) = self.pplive.retry.lock().unwrap().take() { driver.retry(id) }
+        let close = self.pplive.close.swap(false, Ordering::SeqCst);
         let want = self.show_want();
+        // Starting or ending a show can take minutes: meanwhile Next/Back go to the live engine at once.
+        let slow = SlowGuard(&self.pplive.slow);
+        if close || driver.may_open_or_close(want.as_ref()) { slow.0.store(true, Ordering::SeqCst) }
+        if close { driver.close() }
         let Some(item_id) = want.as_ref().map(|w| w.item_id) else { driver.apply(None); return };
         let after = driver.apply(want.as_ref());
         let after = if after == After::Nothing { driver.poll() } else { after };
+        // Cleared before the lock goes, so a Next right after the show opens is a click in PowerPoint.
+        drop(slow);
         drop(guard);
         self.show_after(item_id, after);
     }
@@ -350,5 +393,52 @@ mod tests {
         assert!(send(&app, Command::Show { item_id: deck_item, slide: 0 }).ok);
         app.show_tick();
         assert!(host.take_log()[0].starts_with("open "));
+    }
+
+    /// PowerPoint that takes its time to start: `open` says it began, then waits to be let go.
+    struct SlowStart { show: FakeHost, began: std::sync::mpsc::Sender<()>, go: std::sync::mpsc::Receiver<()> }
+
+    use super::super::{HostError, Pos, Rect, SlideShowHost};
+
+    impl SlideShowHost for SlowStart {
+        fn open(&mut self, file: &std::path::Path, screen: Rect) -> Result<usize, HostError> {
+            let _ = self.began.send(());
+            let _ = self.go.recv();
+            self.show.open(file, screen)
+        }
+        fn next(&mut self) -> Result<Pos, HostError> { self.show.next() }
+        fn prev(&mut self) -> Result<Pos, HostError> { self.show.prev() }
+        fn goto(&mut self, slide: usize) -> Result<Pos, HostError> { self.show.goto(slide) }
+        fn current(&mut self) -> Result<Pos, HostError> { self.show.current() }
+        fn black(&mut self, on: bool) -> Result<Pos, HostError> { self.show.black(on) }
+        fn cover(&mut self, on: bool) -> Result<Pos, HostError> { self.show.cover(on) }
+        fn close(&mut self) { self.show.close() }
+    }
+
+    #[test]
+    fn commands_do_not_wait_while_powerpoint_starts() {
+        use std::{sync::mpsc, time::Duration};
+        let (app, show, deck_item, text_item) = setup(&[0, 0, 0]);
+        let (began_tx, began) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        app.install_show_host(Box::new(SlowStart { show: show.clone(), began: began_tx, go: go_rx }));
+        assert!(send(&app, Command::Show { item_id: deck_item, slide: 0 }).ok);
+        let ticking = { let app = app.clone(); std::thread::spawn(move || app.show_tick()) };
+        began.recv_timeout(Duration::from_secs(5)).expect("the show starts");
+        // While PowerPoint starts: Next walks the pictures, another item goes live, and the window can ask.
+        let (done_tx, done) = mpsc::channel();
+        let commands = {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let next = send(&app, Command::Next).ok && slide(&app) == Some((deck_item, 1));
+                let shown = send(&app, Command::Show { item_id: text_item, slide: 0 }).ok;
+                let _ = done_tx.send(next && shown && app.can_run_powerpoint());
+            })
+        };
+        let answered = done.recv_timeout(Duration::from_secs(5));
+        let _ = go.send(());
+        assert_eq!(answered, Ok(true), "commands waited for PowerPoint to start");
+        commands.join().unwrap();
+        ticking.join().unwrap();
     }
 }

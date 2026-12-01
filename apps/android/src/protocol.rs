@@ -98,7 +98,12 @@ pub enum NowShowing { Logo, Clear, Music, Slide { label: String, text: String, p
 impl RemoteView {
     /// The audience screen's width over its height (16:9 until the computer says).
     pub fn shape(&self) -> f32 {
-        match self.aspect.as_slice() { [w, h] if *w > 0.0 && *h > 0.0 => (*w / *h) as f32, _ => 16.0 / 9.0 }
+        // Kept to a sane range (a triple-wide wall is about 5.3:1): a shape like 1:1e9 from a broken computer
+        // would ask the drawing page for a picture terabytes big.
+        match self.aspect.as_slice() {
+            [w, h] if *w > 0.0 && *h > 0.0 && (*w / *h).is_finite() => (*w / *h).clamp(1.0 / 16.0, 16.0) as f32,
+            _ => 16.0 / 9.0,
+        }
     }
 
     pub fn now_showing(&self) -> NowShowing {
@@ -411,5 +416,14 @@ mod tests {
         assert_eq!(camera_name(&"x".repeat(50), "").len(), 40);
         assert_eq!(pcm_bytes(&[1, -2]), vec![1, 0, 0xFE, 0xFF]);
         assert!((peak(&[0, -16384, 100]) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_screen_shape_stays_sane() {
+        let shape = |a: Vec<f64>| RemoteView { aspect: a, ..Default::default() }.shape();
+        assert!((shape(vec![1920.0, 1080.0]) - 16.0 / 9.0).abs() < 1e-4);
+        assert!((shape(vec![5760.0, 1080.0]) - 5760.0 / 1080.0).abs() < 1e-4, "a triple-wide wall is kept");
+        assert!((shape(vec![1.0, 1e9]) - 1.0 / 16.0).abs() < 1e-6);
+        assert!((shape(vec![1e300, 1e-300]) - 16.0 / 9.0).abs() < 1e-4, "an infinite shape falls back");
     }
 }

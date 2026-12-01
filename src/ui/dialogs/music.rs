@@ -7,7 +7,7 @@ use crate::{
     ui::{MusicDlg, MusicRow, operator::window::Operator},
 };
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::{Rc, Weak};
 use uuid::Uuid;
 
@@ -55,7 +55,16 @@ fn readouts_with(op: &Operator, l: &MusicList) {
         (rt.music.current(l).map(|t| t.id), rt.music.readout(l), rt.music.volume.is_some())
     };
     let rows: Vec<MusicRow> = l.tracks.iter().map(|t| MusicRow { title: t.title.as_str().into(), length: length(t).into(), playing: Some(t.id) == current }).collect();
-    g.set_rows(ModelRc::new(VecModel::from(rows)));
+    // Each changed row in place: a new model would make every row again each second while music plays, and a
+    // click whose press and release fall either side of that is lost. A new model only when tracks come or go.
+    let shown = g.get_rows();
+    if shown.row_count() == rows.len() {
+        for (i, r) in rows.into_iter().enumerate() {
+            if shown.row_data(i).as_ref() != Some(&r) { shown.set_row_data(i, r) }
+        }
+    } else {
+        g.set_rows(ModelRc::new(VecModel::from(rows)));
+    }
     let state = readout.as_ref().map_or(MusicState::Stopped, |r| r.state);
     g.set_playing(state == MusicState::Playing);
     g.set_stopped(state == MusicState::Stopped);

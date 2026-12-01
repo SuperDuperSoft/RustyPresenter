@@ -186,11 +186,17 @@ pub fn parse_reference(input: &str) -> Result<Reference, String> {
     let book = find_book(&book_part).ok_or_else(|| tr!("I don't recognise the book \"{book}\".", book = book_part.trim()))?;
     let nums = nums.trim();
     if nums.is_empty() { return Err(tr!("Add a chapter, like John 3 or John 3:16.")); }
-    // "3 16-18" (no colon) means chapter 3, verses 16-18.
+    // "3 16-18" (no colon) means chapter 3, verses 16-18. "23, 24" and "23 - 24" are a chapter list and a chapter
+    // range, kept whole (the spaces are taken out below); "3." is chapter 3.
     let nums = if !nums.contains(':') {
         let mut it = nums.splitn(2, |c: char| c == ' ' || c == '.');
         let c = it.next().unwrap_or("");
-        match it.next() { Some(rest) if !rest.trim().is_empty() => format!("{c}:{}", rest.trim()), _ => c.to_string() }
+        match it.next().map(str::trim) {
+            Some(rest) if rest.is_empty() => c.to_string(),
+            Some(rest) if c.bytes().all(|b| b.is_ascii_digit()) && rest.starts_with(|ch: char| ch.is_ascii_digit()) => format!("{c}:{rest}"),
+            Some(_) => nums.to_string(),
+            None => c.to_string(),
+        }
     } else { nums.to_string() };
     let nums: String = nums.chars().filter(|c| !c.is_whitespace()).collect();
     let bad = || tr!("That reference doesn't look right. Try something like John 3:16-18.");
@@ -333,6 +339,21 @@ PSA 23:1 The LORD [is] my shepherd; I shall not want.\nPSA 23:2 b\nPSA 23:3 c\nP
         let (label, v) = k.lookup("John 1:51-2:2").unwrap();
         assert_eq!(v.iter().map(|x| x.reference.as_str()).collect::<Vec<_>>(), vec!["John 1:51", "John 2:1", "John 2:2"]);
         assert_eq!(label, "John 1:51–2:2");
+    }
+
+    /// B62: a chapter list or range typed with spaces, as the app itself writes one ("Psalm 23, 24").
+    #[test]
+    fn chapter_lists_and_ranges_with_spaces() {
+        let parts = |s: &str| parse_reference(s).map(|r| r.parts);
+        let chapters = |a: u16, b: u16| vec![Part { start: (a, None), end: (a, None) }, Part { start: (b, None), end: (b, None) }];
+        assert_eq!(parts("Psalm 23, 24"), Ok(chapters(23, 24)));
+        assert_eq!(parts("Psalm 23,24"), Ok(chapters(23, 24)));
+        let range = Ok(vec![Part { start: (5, None), end: (6, None) }]);
+        assert_eq!(parts("Romans 5 - 6"), range);
+        assert_eq!(parts("Romans 5 – 6"), range);
+        assert_eq!(parts("John 3."), Ok(vec![Part { start: (3, None), end: (3, None) }]), "a full stop after the chapter");
+        assert_eq!(parts("jn 3 16-18"), Ok(vec![Part { start: (3, Some(16)), end: (3, Some(18)) }]), "a space still means a colon");
+        assert_eq!(parts("John 3.16"), Ok(vec![Part { start: (3, Some(16)), end: (3, Some(16)) }]));
     }
 
     #[test]

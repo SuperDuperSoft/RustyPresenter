@@ -396,8 +396,11 @@ impl Folder {
 
     /// Writes the library into the folder: songs added or changed since the last look, renamed songs' files, and
     /// removed songs' files into "Removed". A file changed outside and not yet looked at waits for `scan`.
-    pub fn write(&mut self, songs: &[Song]) {
-        if fs::create_dir_all(&self.dir).is_err() { return }
+    /// False when something was left for a later look (a song held back or not written, a file not moved), so the
+    /// caller knows this pass has to run again even if the library has not changed.
+    pub fn write(&mut self, songs: &[Song]) -> bool {
+        if fs::create_dir_all(&self.dir).is_err() { return false }
+        let mut complete = true;
         let mut on_disk: BTreeSet<String> = fs::read_dir(&self.dir).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()).unwrap_or_default();
         let changed_outside = |me: &Folder, file: &str| me.pending.contains_key(file)
             || me.state.files.get(file).is_some_and(|e| me.stamp_now(file).is_some_and(|s| s != e.stamp));
@@ -407,11 +410,11 @@ impl Folder {
             let entry = self.state.songs.get(&song.id).cloned();
             if entry.as_ref().is_some_and(|e| e.hash == hash) { continue }
             // New songs wait while files are still arriving: one of them may be this song's file.
-            if entry.is_none() && !self.pending.is_empty() { continue }
-            if let Some(e) = &entry && changed_outside(self, &e.file) { continue }
+            if entry.is_none() && !self.pending.is_empty() { complete = false; continue }
+            if let Some(e) = &entry && changed_outside(self, &e.file) { complete = false; continue }
             let keep = entry.as_ref().map(|e| e.file.clone()).filter(|f| names::fits(f, &song.title, format::EXT));
             let target = keep.clone().unwrap_or_else(|| names::unique(&names::stem(&song.title), format::EXT, |n| on_disk.contains(n)));
-            if crate::store::write_atomic(&self.dir.join(&target), text.as_bytes()).is_err() { self.retrying.insert(target); continue }
+            if crate::store::write_atomic(&self.dir.join(&target), text.as_bytes()).is_err() { self.retrying.insert(target); complete = false; continue }
             self.retrying.remove(&target);
             on_disk.insert(target.to_lowercase());
             if let Some(old) = entry.map(|e| e.file).filter(|f| *f != target) {
@@ -428,7 +431,7 @@ impl Folder {
         let gone: Vec<Uuid> = self.state.songs.keys().filter(|id| !ids.contains(id)).copied().collect();
         for id in gone {
             let files: Vec<String> = self.state.files.iter().filter(|(_, e)| e.song == id).map(|(n, _)| n.clone()).collect();
-            if files.iter().any(|f| changed_outside(self, f)) { continue }
+            if files.iter().any(|f| changed_outside(self, f)) { complete = false; continue }
             let mut all = true;
             for f in &files {
                 if self.dir.join(f).exists() && !self.move_into(f, REMOVED) { all = false; continue }
@@ -438,14 +441,21 @@ impl Folder {
                 self.state.songs.remove(&id);
                 self.state.removed.insert(id);
                 self.last_change = Some(SystemTime::now());
+            } else {
+                complete = false;
             }
         }
         // Files brought in for songs that are gone and had no file of their own.
         let orphans: Vec<String> = self.state.files.iter().filter(|(_, e)| !e.own && !ids.contains(&e.song) && !self.state.songs.contains_key(&e.song)).map(|(n, _)| n.clone()).collect();
         for f in orphans {
-            if !self.dir.join(&f).exists() || self.move_into(&f, REMOVED) { self.state.files.remove(&f); }
+            if !self.dir.join(&f).exists() || self.move_into(&f, REMOVED) { self.state.files.remove(&f); } else { complete = false }
         }
+        complete && self.retrying.is_empty()
     }
+
+    /// Nothing in the folder is waiting: no file still arriving or busy, and what the app knows of the folder is as
+    /// last saved (so the last look changed nothing). With the library unchanged too, `write` would do nothing.
+    pub fn quiet(&self) -> bool { self.state == self.saved && self.pending.is_empty() && self.retrying.is_empty() }
 
     /// Forgets what the last look found (the library could not take it): the next look finds it again.
     pub fn forget_look(&mut self) {

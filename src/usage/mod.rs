@@ -181,10 +181,16 @@ struct Shared {
     log: Mutex<UsageLog>,
     /// `log.enabled`, readable on the command path without waiting for the writer's lock (held during a save).
     enabled: AtomicBool,
+    /// True when `usage.json` could not be read at start, or a broken one could not be moved aside: writing would
+    /// destroy the only copy of the song use history, so new uses stay in memory instead.
+    hold_saves: bool,
 }
 
 impl Shared {
     fn save(&self, log: &UsageLog) -> Result<(), String> {
+        if self.hold_saves {
+            return Err(crate::tr!("the song use log could not be read when the app started, so it was left as it is"));
+        }
         let json = serde_json::to_vec_pretty(log).map_err(|e| e.to_string())?;
         crate::store::write_atomic(&self.path, &json).map_err(|e| e.to_string())
     }
@@ -204,16 +210,19 @@ impl Shared {
 pub struct Usage {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Msg>,
+    /// B56: what the operator is told at start when `usage.json` could not be read (`take_notice`).
+    notice: Mutex<Option<String>>,
 }
 
 impl Usage {
-    /// Reads `usage.json` in `root` (a missing or broken file is an empty log) and starts the writer.
+    /// Reads `usage.json` in `root` (a missing file is an empty log; see `load` for a broken or unreadable one)
+    /// and starts the writer.
     pub fn open(root: &Path) -> Self {
         let path = root.join("usage.json");
-        let mut log: UsageLog = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let (mut log, hold_saves, notice) = load(&path);
         let pruned = after_load(&mut log, today());
         let enabled = AtomicBool::new(log.enabled);
-        let shared = Arc::new(Shared { path, log: Mutex::new(log), enabled });
+        let shared = Arc::new(Shared { path, log: Mutex::new(log), enabled, hold_saves });
         if pruned && let Err(e) = shared.save(&shared.log.lock().unwrap()) { eprintln!("usage log: could not save: {e}"); }
         let (tx, rx) = mpsc::channel::<Msg>();
         let writer = shared.clone();
@@ -226,8 +235,11 @@ impl Usage {
             }
         });
         if let Err(e) = started { eprintln!("usage log: no writer thread: {e}"); }
-        Self { shared, tx }
+        Self { shared, tx, notice: Mutex::new(notice) }
     }
+
+    /// B56: once, the line the operator window shows when `usage.json` was damaged or could not be read at start.
+    pub fn take_notice(&self) -> Option<String> { self.notice.lock().unwrap_or_else(|e| e.into_inner()).take() }
 
     /// Hands a song use to the writer thread; returns at once.
     pub fn hit(&self, hit: UsageEntry) { let _ = self.tx.send(Msg::Hit(hit)); }
@@ -253,6 +265,74 @@ impl Usage {
         let (done, wait) = mpsc::channel();
         if self.tx.send(Msg::Sync(done)).is_ok() { let _ = wait.recv(); }
     }
+}
+
+/// Reads `usage.json`. The bool is true when saves must be held (see `Shared::hold_saves`); the text is for the
+/// operator when something was wrong with the file (`Usage::take_notice`). A file that reads but
+/// does not parse (a cut-off write, a sync conflict, a hand edit) is moved aside to `usage.broken-<time>.json`
+/// first, and every entry that still reads is kept, so one bad line loses one line and never years of history.
+fn load(path: &Path) -> (UsageLog, bool, Option<String>) {
+    let mut tries = 0;
+    let bytes = loop {
+        match std::fs::read(path) {
+            Ok(b) => break b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (UsageLog::default(), false, None),
+            // Locked by another program or a cloud file not downloaded yet: the file may be fine, so try again
+            // briefly, then never write over it.
+            Err(e) => {
+                tries += 1;
+                if tries >= 3 {
+                    eprintln!("usage log: could not read {}: {e}; not overwriting it this run", path.display());
+                    return (UsageLog::default(), true, Some(not_saving(&e.to_string())));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    };
+    if let Ok(log) = serde_json::from_slice::<UsageLog>(&bytes) { return (log, false, None) }
+    let log = salvage(&bytes);
+    match set_aside(path) {
+        Ok(kept) => {
+            eprintln!("usage log: {} was damaged; kept {} entries, the original is in {}", path.display(), log.entries.len(), kept.display());
+            let name = kept.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let said = crate::tr!("The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder.", name = name);
+            (log, false, Some(said))
+        }
+        Err(e) => {
+            eprintln!("usage log: {} was damaged and could not be moved aside ({e}); not overwriting it this run", path.display());
+            (log, true, Some(not_saving(&e.to_string())))
+        }
+    }
+}
+
+/// The operator's line when `usage.json` is left untouched this run.
+fn not_saving(reason: &str) -> String {
+    crate::tr!("The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})", reason = reason)
+}
+
+/// What can still be read from a damaged `usage.json`: the settings if they parse, and each entry that parses.
+fn salvage(bytes: &[u8]) -> UsageLog {
+    let Ok(serde_json::Value::Object(mut top)) = serde_json::from_slice::<serde_json::Value>(bytes) else { return UsageLog::default() };
+    let entries = match top.remove("entries") { Some(serde_json::Value::Array(a)) => a, _ => vec![] };
+    let enabled = top.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let mut log = serde_json::from_value::<UsageLog>(serde_json::Value::Object(top))
+        .unwrap_or(UsageLog { enabled, ..UsageLog::default() });
+    log.entries = entries.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect();
+    log
+}
+
+/// Moves a damaged `usage.json` to an unused `usage.broken-<time>.json` beside it (copies it if it cannot be moved).
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let stamp = crate::store::now_stamp();
+    let mut kept = dir.join(format!("usage.broken-{stamp}.json"));
+    let mut n = 1;
+    while kept.exists() {
+        n += 1;
+        kept = dir.join(format!("usage.broken-{stamp}-{n}.json"));
+    }
+    std::fs::rename(path, &kept).or_else(|_| std::fs::copy(path, &kept).map(|_| ()))?;
+    Ok(kept)
 }
 
 #[cfg(test)]

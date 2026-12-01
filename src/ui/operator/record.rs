@@ -109,18 +109,38 @@ fn make_broadcasts(ids: &stream::accounts::Ids, ends: &stream::accounts::Ends, s
     let client = match crate::bible::sources::client() { Ok(c) => c, Err(e) => return fail(format!("{e:?}")) };
     rt.block_on(async {
         let mut out = vec![];
-        let store = stream::keys::app_store();
         for (d, token, details) in &signed {
+            // A sign-in that works once (Twitch's) is kept again, renewed, by `prepare` itself the moment it comes.
             let made = stream::accounts::prepare(client, ends, ids, d, token, details).await;
-            // A sign-in that works once (Twitch's) is kept again, renewed, for next time.
-            if let Ok(Some(renewed)) = made.as_ref().map(|l| l.renewed.clone()) {
-                let name = stream::accounts::kept(store.as_ref(), d.id).map(|(n, _)| n).unwrap_or_default();
-                if let Err(e) = stream::accounts::keep(store.as_ref(), d.id, &name, &renewed) { eprintln!("stream: {}: the sign-in could not be kept: {e}", d.title()) }
-            }
             out.push((d.title().to_string(), made));
         }
         out
     })
+}
+
+/// Go Live: whether Listen (`listen`, `None`: off) would play on the output the PC's sound is captured from
+/// (`pc`, `None`: not captured), so it stays off.
+fn listen_would_echo(listen: Option<&str>, pc: Option<&str>) -> bool {
+    match (listen, pc) {
+        (Some(l), Some(p)) => stream::listen::would_echo(l, p),
+        _ => false,
+    }
+}
+
+/// Go Live's destinations with their stream keys from the computer's store, split into those signed in (on, with
+/// a kept sign-in, which comes with them) and the rest. Off the window's thread: reading the store can wait on the
+/// system. Each sign-in is read once.
+fn read_keys(mut all: Vec<stream::Destination>) -> (Vec<stream::Destination>, Vec<(stream::Destination, String)>) {
+    let store = stream::keys::app_store();
+    stream::keys::fill(store.as_ref(), &mut all);
+    let (mut keyed, mut signed) = (vec![], vec![]);
+    for d in all {
+        match d.on.then(|| stream::accounts::kept(store.as_ref(), d.id)).flatten() {
+            Some((_, token)) => signed.push((d, token)),
+            None => keyed.push(d),
+        }
+    }
+    (keyed, signed)
 }
 
 impl Operator {
@@ -137,6 +157,10 @@ impl Operator {
     fn record_or_stop(self: &Rc<Self>, live: bool) {
         if self.record.starting.get() { return }
         if let Some(rec) = self.record.rec.borrow().as_ref() {
+            // How the stream went is said now, while it still counts as live: `show_recording(false)` below ends
+            // that, so `recording_ended` stays quiet (it speaks only for a stream that ended by itself). Before
+            // `end_broadcasts`, which takes the viewers figure with it.
+            if self.record.live.get() { self.say_stream_summary(rec.secs()) }
             rec.stop();
             self.end_broadcasts(true);
             self.show_recording(false);
@@ -145,6 +169,32 @@ impl Operator {
         }
         if !self.screens().record_to(None) { return self.toast(record::tr::no_room(), true) }
         let (prefs, app_output) = self.state.borrow().snap.as_ref().map(|s| (s.settings.record.clone(), s.settings.audio_device.clone())).unwrap_or_default();
+        if !live { return self.start_with(false, prefs, app_output, vec![], vec![], false) }
+        // Go Live: the keys and sign-ins come from the computer's store off the window's thread. On Linux and the
+        // Mac reading it can wait on a system "unlock" question, and every window would stop drawing meanwhile.
+        // `starting` keeps a second press from doing anything until they are read.
+        self.record.starting.set(true);
+        // A test stream (the Go Live helper's) is marked only until `go_live` returns, so it is taken now.
+        let test = crate::ui::dialogs::go_live_helper::take_test_pending();
+        let all = prefs.stream.clone();
+        // Listen on the output the PC's sound is captured from would echo: the stream keeps Listen off then
+        // (`record::run`), and the operator is told why now. It asks the computer for its usual output, so off the
+        // window's thread too. The stream still starts.
+        let listen = Some(prefs.stream_listen.clone()).filter(|l| !l.is_empty());
+        let pc = prefs.pc_sound(&app_output);
+        let me = Rc::downgrade(self);
+        off_ui(self, move || (read_keys(all), listen_would_echo(listen.as_deref(), pc.as_deref())), move |((keyed, signed), echo)| {
+            let Some(op) = me.upgrade() else { return };
+            op.record.starting.set(false);
+            if echo { op.toast(stream::listen::tr::would_echo(), true) }
+            op.start_with(true, prefs, app_output, keyed, signed, test);
+        });
+    }
+
+    /// The rest of Record or Go Live once the keys are read: `keyed` every destination with its stream key, less
+    /// those that are on and signed in, which are in `signed` with their sign-in (both empty for a recording).
+    /// `test`: the Go Live helper's test stream, stopped by itself once it has run a little.
+    fn start_with(self: &Rc<Self>, live: bool, prefs: record::RecordPrefs, app_output: String, keyed: Vec<stream::Destination>, signed: Vec<(stream::Destination, String)>, test: bool) {
         let data = self.app().store.root.clone();
         let me = Rc::downgrade(self);
         // Go Live: the destinations that are on, with their keys from the computer's store. None ready: no
@@ -156,16 +206,9 @@ impl Operator {
         let mut qualities: Vec<stream::Quality> = vec![];
         // The services the stream goes to (HEVC only when all of them take it).
         let mut services: Vec<stream::Service> = vec![];
-        // Signed in: the broadcast is made, and its address got, as the recording is got ready.
-        let mut signed: Vec<(stream::Destination, String)> = vec![];
         // NDI out alone is enough to go live (a church streaming from OBS takes the app's picture over NDI).
         let ndi_only = live && prefs.ndi().any() && stream::ndi::runtime().is_some();
         if live {
-            let store = stream::keys::app_store();
-            let mut all = prefs.stream.clone();
-            stream::keys::fill(store.as_ref(), &mut all);
-            let (with_sign_in, keyed): (Vec<_>, Vec<_>) = all.into_iter().partition(|d| d.on && stream::accounts::kept(store.as_ref(), d.id).is_some());
-            signed = with_sign_in.into_iter().filter_map(|d| stream::accounts::kept(store.as_ref(), d.id).map(|(_, token)| (d, token))).collect();
             let (good, bad) = stream::ready(&keyed);
             for (name, why) in &bad { self.toast(stream::tr::not_ready(name, &why.words()), true) }
             if good.is_empty() && signed.is_empty() && !ndi_only { return self.toast(stream::tr::nothing_ready(), true) }
@@ -271,14 +314,6 @@ impl Operator {
                 }
             }
             let used_ahead = broadcasts.iter().any(|(_, b)| b.service == stream::Service::YouTube && !scheduled_id.is_empty() && b.id == scheduled_id);
-            // A save, as the stream goes live: off the window's thread, so the window never waits for the disk then.
-            if used_ahead {
-                let (app, me) = (op.app().clone(), Rc::downgrade(&op));
-                op.ops().blocking(move || app.edit(|d| { d.settings.record.stream_scheduled.clear(); d.settings.record.stream_scheduled_link.clear(); Ok(()) }), move |saved| {
-                    // Not cleared: next week's Go Live would look for this week's broadcast, so it is said.
-                    if let (Some(Err(e)), Some(op)) = (saved, me.upgrade()) { op.toast(e, true) }
-                });
-            }
             *op.record.broadcasts.borrow_mut() = broadcasts;
             if live && addresses.is_empty() && !ndi_only && plan.is_ok() { return op.toast(stream::tr::nothing_ready(), true) }
             if live {
@@ -314,12 +349,24 @@ impl Operator {
                     op.record.live.set(live);
                     op.start_recording(plan);
                     if live && op.is_recording() {
+                        // The broadcast made ahead is used up only now the stream is really going: a start that
+                        // failed (no FFmpeg, low disk) keeps it, so the next Go Live streams to the link the church
+                        // shared. A save off the window's thread, so the window never waits for the disk then.
+                        if used_ahead {
+                            let (app, me) = (op.app().clone(), Rc::downgrade(&op));
+                            op.ops().blocking(move || app.edit(|d| { d.settings.record.stream_scheduled.clear(); d.settings.record.stream_scheduled_link.clear(); Ok(()) }), move |saved| {
+                                // Not cleared: next week's Go Live would look for this week's broadcast, so it is said.
+                                if let (Some(Err(e)), Some(op)) = (saved, me.upgrade()) { op.toast(e, true) }
+                            });
+                        }
                         op.record.viewers_age.set(0);
                         op.ui.set_live_watching(-1);
                         op.ui.set_live(true);
                         op.toast(if names.is_empty() { stream::tr::live_ndi_only() } else { stream::tr::live_on(&names) }, false);
                         op.start_chat();
                         op.note_stream_licence();
+                        // A test stream's seconds count from here, now it has really started.
+                        if test { crate::ui::dialogs::go_live_helper::test_started(&op) }
                     }
                 }
                 Err(Some(why)) => op.toast(why, true),
@@ -516,10 +563,12 @@ impl Operator {
         // The clips marked, each copied out of the finished file.
         let clips = std::mem::take(&mut *self.record.marks.borrow_mut()).finish();
         self.ui.set_clipping(false);
-        if let (false, Some(file)) = (clips.is_empty(), ended.file.clone()) {
+        if !clips.is_empty() && ended.file.is_some() {
+            // Cut into pieces, the clips are read across all of them (the marks count from the whole recording).
+            let ended = ended.clone();
             let root = self.app().store.root.clone();
             let me = self.me.clone();
-            off_ui(self, move || run::find_ffmpeg(&root).map(|ff| record::clips::cut(&ff, &file, &clips)).unwrap_or_default(), move |made| {
+            off_ui(self, move || run::find_ffmpeg(&root).map(|ff| record::clips::cut_ended(&ff, &ended, &clips)).unwrap_or_default(), move |made| {
                 let Some(op) = me.upgrade() else { return };
                 for m in made {
                     match m { Ok(p) => op.toast(record::tr::clip_saved(&p.display().to_string()), false), Err(p) => op.toast(record::tr::clip_failed(&p), true) }
@@ -980,6 +1029,10 @@ impl Operator {
             op.take_clip_request();
             let lag = op.record.rec.borrow().as_ref().map(Recording::lag);
             op.say_slow(lag);
+            // The disk nearly full: said once, with about how many minutes still fit. Read before the toast, so
+            // the recording is not held borrowed while it shows.
+            let room = op.record.rec.borrow().as_ref().and_then(Recording::room_left);
+            if let Some(m) = room { op.toast(record::tr::disk_low(m), true) }
             op.ask_viewers();
             op.record.viewers_most.set(op.record.viewers_most.get().max(op.ui.get_live_watching()));
             if op.ui.get_chat_on() { op.show_chat() }
@@ -1081,6 +1134,19 @@ pub(crate) mod testing {
         let ended = rx.blocking_recv().expect("the writer reports");
         op.recording_ended(ended.clone());
         ended
+    }
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::listen_would_echo;
+
+    /// No Listen, or no PC sound captured: nothing to echo, and the computer is not even asked.
+    #[test]
+    fn no_echo_without_listen_and_pc_sound() {
+        assert!(!listen_would_echo(None, Some("Speakers")));
+        assert!(!listen_would_echo(Some("Headphones"), None));
+        assert!(!listen_would_echo(None, None));
     }
 }
 

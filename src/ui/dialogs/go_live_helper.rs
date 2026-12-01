@@ -9,7 +9,7 @@ use crate::{
     ui::{GoLiveHelperDlg, operator::window::Operator},
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 
 pub fn title() -> String { crate::tr!("Go Live: getting started") }
 
@@ -208,18 +208,52 @@ fn run_limited(ffmpeg: &std::path::Path, args: &[String], limit: Duration) -> Op
     Some((ok, said))
 }
 
-/// "Send a 20-second test": saved, then Go Live, stopped by itself after `helper::TEST_SECS`. The stream summary
-/// said at Stop tells whether it reached the service.
+thread_local! {
+    /// "Send a 20-second test" was pressed and its Go Live is being asked for. Go Live takes it (`take_test_pending`)
+    /// the moment its start really begins; `test_stream` clears what is left when nothing began.
+    static TEST_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Which test stream is being watched now; an older watch that sees another number gives up.
+    static TEST_RUN: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How often a test stream is looked at, to see that it is still the same stream.
+const TEST_TICK: Duration = Duration::from_millis(250);
+
+/// For Go Live (`record.rs`), as its start begins: whether this start is the helper's test. Asking clears it, so a
+/// later real Go Live is never taken for a test.
+pub(crate) fn take_test_pending() -> bool { TEST_PENDING.with(|t| t.replace(false)) }
+
+/// The test stream is live now (Go Live calls this once it has really started; the start can take many seconds,
+/// so the 20 seconds count from here). It is said, and stopped by itself after `helper::TEST_SECS`, but only while
+/// it is the same stream: one stopped by hand and a new one started is never cut off.
+pub(crate) fn test_started(op: &Rc<Operator>) {
+    op.toast(tr::testing(helper::TEST_SECS), false);
+    let run = TEST_RUN.with(|r| { r.set(r.get() + 1); r.get() });
+    let ticks = Duration::from_secs(helper::TEST_SECS).as_millis() / TEST_TICK.as_millis();
+    watch_test(Rc::downgrade(op), run, ticks.max(1) as u64);
+}
+
+/// One look at the test stream: stopped by hand (no longer live or recording) ends the watch, so the stop never
+/// lands on a stream started after it; at the last look it is stopped.
+fn watch_test(me: std::rc::Weak<Operator>, run: u64, ticks: u64) {
+    slint::Timer::single_shot(TEST_TICK, move || {
+        let Some(op) = me.upgrade() else { return };
+        if TEST_RUN.with(Cell::get) != run || !op.ui.get_live() || !op.ui.get_recording() || !op.is_recording() { return }
+        if ticks <= 1 { return op.go_live() }
+        watch_test(me, run, ticks - 1)
+    });
+}
+
+/// "Send a 20-second test": saved, then Go Live, stopped by itself `helper::TEST_SECS` after it really starts
+/// (`test_started`). The stream summary said at Stop tells whether it reached the service.
 fn test_stream(op: &Rc<Operator>) {
     if let Err(e) = save(op, 2) { return op.ui.global::<GoLiveHelperDlg>().set_error(e.into()) }
     op.close_dialog();
+    TEST_PENDING.with(|t| t.set(true));
     op.go_live();
-    if !op.is_recording() { return }
-    op.toast(tr::testing(helper::TEST_SECS), false);
-    let me = Rc::downgrade(op);
-    slint::Timer::single_shot(Duration::from_secs(helper::TEST_SECS), move || {
-        if let Some(op) = me.upgrade() && op.ui.get_live() { op.go_live() }
-    });
+    // Still set: Go Live did not take it, so either nothing began (not ready, already recording…) and it must not
+    // stay for the next real Go Live, or the start ran at once without asking (tests) and is live already.
+    if take_test_pending() && op.is_recording() && op.ui.get_live() { test_started(op) }
 }
 
 pub(crate) fn wire(op: &Rc<Operator>) {

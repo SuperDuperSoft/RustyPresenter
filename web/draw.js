@@ -41,6 +41,8 @@ const fingers = new Set();            // pointers down: two or more is a pinch, 
 let pinched = false, penUp = -Infinity, penDown = false;
 const queue = [];                     // commands waiting to go, one request at a time (so they arrive in order)
 let busy = false, version = null, open = false, painting = false;
+// True while the one fade loop runs: several fading lines share it instead of each redrawing every frame.
+let fading = false;
 
 function load() {
   try {
@@ -330,16 +332,23 @@ function end() {
   flush();
   if (cur.sent) send({ op: 'end', stroke: cur.id });
   cur.ended = performance.now();
-  if (cur.ink === 'fades') requestAnimationFrame(fadeFrame);
+  if (cur.ink === 'fades') fadeSoon();
   cur = null;
 }
 
 // Fading ink on this screen: redraw each frame while some is on, and let it go once it has faded.
+function fadeSoon() {
+  if (fading) return;
+  fading = true;
+  requestAnimationFrame(fadeFrame);
+}
 function fadeFrame() {
+  // Cleared first, so a failed draw cannot leave the loop marked as running and stop all later fading.
+  fading = false;
   const now = performance.now();
   strokes = strokes.filter(s => opacity(s, now) > 0);
+  if (strokes.some(s => s.ink === 'fades' && s.ended !== null)) fadeSoon();
   draw();
-  if (strokes.some(s => s.ink === 'fades' && s.ended !== null)) requestAnimationFrame(fadeFrame);
 }
 
 function opacity(s, now) {

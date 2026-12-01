@@ -263,6 +263,11 @@
         waiting = true;
         try {
           const r = await fetch('/camera/frame?name=' + encodeURIComponent(cameraName()), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+          // 401: this phone was unpaired on the computer. Stop sending and show the pair screen again,
+          // instead of posting every picture forever while still saying "sending".
+          if (r.status === 401) { waiting = false; $('stop').onclick(); load(); return; }
+          // Any other refusal is not "sending": say the computer cannot be reached and wait a second.
+          if (!r.ok) { waiting = false; $('state').textContent = W.lost || ''; timer = setTimeout(tick, 1000); return; }
           light(await r.json());
         } catch (e) { $('state').textContent = W.lost || ''; }
         waiting = false;
@@ -275,6 +280,8 @@
     cameraName();
     if (!await openCamera()) return;
     running = true;
+    // A fresh start tries the WebSocket again (it may have failed before an unpair and a new pairing).
+    wsFails = 0;
     $('start').classList.add('hidden');
     $('stop').classList.remove('hidden');
     $('state').textContent = W.waiting || '';

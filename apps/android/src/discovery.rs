@@ -120,6 +120,10 @@ pub fn ask(addr: SocketAddr, wait: Duration) -> Option<Found> {
     let host = addr.to_string();
     let mut c = Client::new(&host);
     c.timeout = Duration::from_secs(2);
+    // Anything on the Wi-Fi may answer here: a small answer, soon, or this address is skipped (so a search
+    // always finishes, whatever is out there).
+    c.deadline = Some(Duration::from_secs(3));
+    c.max_body = 64 * 1024;
     let r = c.get("/remote/status").ok()?;
     recognise(&host, r.status, &r.body)
 }

@@ -17,10 +17,15 @@ impl Os {
     }
 }
 
-/// The address mpv opens for a device as it was listed or typed. An address typed in full (`av://…`) is kept.
+/// The capture inputs an address typed in full may use. Any other `av://` input (screen capture, `lavfi`
+/// filter graphs that can open files and web addresses) is not a camera, so it is never passed through.
+const CAPTURE_INPUTS: [&str; 3] = ["av://dshow:", "av://v4l2:", "av://avfoundation:"];
+
+/// The address mpv opens for a device as it was listed or typed. A capture address typed in full
+/// (`av://dshow:…`, `av://v4l2:…`, `av://avfoundation:…`) is kept; anything else is taken as a device name.
 pub fn url(device: &str, os: Os) -> String {
     let d = device.trim();
-    if d.starts_with("av://") { return d.to_string() }
+    if CAPTURE_INPUTS.iter().any(|p| d.starts_with(p)) { return d.to_string() }
     match os {
         Os::Windows => format!("av://dshow:video={}", d.strip_prefix("video=").unwrap_or(d)),
         Os::Linux if d.starts_with('/') => format!("av://v4l2:{d}"),
@@ -136,7 +141,9 @@ pub fn list(ffmpeg: Option<PathBuf>) -> Vec<String> {
             }).map(|r| parse_dshow(&r)).unwrap_or_default();
             if !found.is_empty() { return found }
             // No FFmpeg: the camera list Windows keeps. Its names are the DirectShow names for most cameras.
-            let mut c = Command::new("powershell");
+            // Full path, so a stray powershell.exe in the working folder or PATH is never run.
+            let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            let mut c = Command::new(system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
             c.args(["-NoProfile", "-NonInteractive", "-Command",
                 "Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -in 'Camera','Image' -and $_.Status -eq 'OK' } | ForEach-Object { $_.Name }"]);
             run(c).map(|r| parse_lines(&r)).unwrap_or_default()
@@ -156,6 +163,11 @@ mod tests {
         assert_eq!(url("video0", Os::Linux), "av://v4l2:/dev/video0");
         assert_eq!(url("FaceTime HD Camera", Os::Mac), "av://avfoundation:FaceTime HD Camera:none");
         assert_eq!(url(" av://dshow:video=Cam ", Os::Linux), "av://dshow:video=Cam", "typed in full is kept");
+        assert_eq!(url("av://v4l2:/dev/video1", Os::Windows), "av://v4l2:/dev/video1", "typed in full is kept");
+        // Not a capture input: taken as a device name, which then simply does not open.
+        assert_eq!(url("av://gdigrab:desktop", Os::Windows), "av://dshow:video=av://gdigrab:desktop");
+        assert_eq!(url("av://lavfi:movie=x.mp4", Os::Linux), "av://v4l2:/dev/av://lavfi:movie=x.mp4");
+        assert!(!url("av://lavfi:testsrc", Os::Mac).starts_with("av://lavfi"));
         assert!(is_device(Path::new("av://v4l2:/dev/video0")));
         assert!(!is_device(Path::new("/media/loop.mp4")));
     }

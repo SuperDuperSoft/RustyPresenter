@@ -8,6 +8,15 @@ pub(super) fn handles(action: &str) -> bool {
     matches!(action, "service/add" | "service/update" | "service/remove" | "service/move" | "service/new" | "service/select" | "service/rename" | "service/delete")
 }
 
+/// B1/S1: designed slides from a client made safe to draw before they are stored, as `bundle::merge` and loading
+/// data.json do, so a bad animation step or a huge slide list cannot stall or crash the slide builder.
+fn safe_design(item: &mut ServiceItem) {
+    if let ItemKind::Design { slides, .. } = &mut item.kind {
+        slides.truncate(crate::design::MAX_SLIDES);
+        for d in slides { d.sanitise(); }
+    }
+}
+
 /// Runs one of them. `App::do_action` sends an action here only when `handles` says so.
 pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, ActionError> {
     match action {
@@ -32,6 +41,7 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
             let mut toast = None;
             if fill_also { toast = app.fill_also(&mut item).await; }
             refuse_blocked(&item)?;
+            safe_design(&mut item);
             item.id = Uuid::new_v4();
             let id = item.id;
             tryr!(app.edit(|d| {
@@ -54,8 +64,9 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
                 app.data().service().and_then(|s| s.items.iter().find(|i| i.id == id)).and_then(|i| serde_json::to_value(i).ok())
             });
             let merged = match stored { Some(s) => tryr!(crate::theme::merge::merge_object(&s, &patch)), None => patch };
-            let item: ServiceItem = serde_json::from_value(merged).map_err(|e| ActionError::bad(tr!("Bad request: {error}", error = e)))?;
+            let mut item: ServiceItem = serde_json::from_value(merged).map_err(|e| ActionError::bad(tr!("Bad request: {error}", error = e)))?;
             refuse_blocked(&item)?;
+            safe_design(&mut item);
             tryr!(app.edit(|d| {
                 let s = d.service_mut().ok_or_else(|| tr!("No service is open."))?;
                 let slot = s.items.iter_mut().find(|i| i.id == item.id).ok_or_else(|| tr!("That item is gone."))?;

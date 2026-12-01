@@ -372,9 +372,12 @@ pub fn seek_command(row: &TransportRow, which: &str) -> Option<Command> {
 
 /// The live song's line, Edit words and the change banner (FEAT-4 §3.4).
 pub fn live_song(v: &LiveView) -> LiveSong {
-    let line = v.cursor.as_ref().zip(v.slide.as_ref()).and_then(|(_, s)| {
+    let line = v.cursor.as_ref().zip(v.slide.as_ref()).and_then(|(c, s)| {
         let r = s.section.as_ref()?;
-        Some((crate::sections::strings::live_section_line(&r.label, r.page + 1, r.pages), r.kind.id()))
+        // Counted in slides shown, not pages written (a page of band directions makes no slide); the written
+        // pages only when the live section is not in the list.
+        let (n, of) = slide_in_section(&v.sections, c.slide).unwrap_or((r.page + 1, r.pages));
+        Some((crate::sections::strings::live_section_line(&r.label, n, of), r.kind.id()))
     });
     let (line, kind) = line.unwrap_or_default();
     let changed = v.changed.as_ref().filter(|c| v.cursor.as_ref().is_some_and(|cur| cur.item_id == c.item_id));
@@ -384,6 +387,14 @@ pub fn live_song(v: &LiveView) -> LiveSong {
         banner: changed.map_or_else(String::new, |c| c.reason.banner()).into(),
         update: changed.is_some_and(|c| c.reason.can_update()),
     }
+}
+
+/// Which slide of its section `live_slide` is, and how many slides the section has, from the live song's
+/// sections. `None` when no section holds it.
+fn slide_in_section(sections: &[crate::sections::OccurrenceView], live_slide: usize) -> Option<(u16, u16)> {
+    let o = sections.iter().find(|o| (o.first_slide..o.first_slide + o.slides).contains(&live_slide))?;
+    let n = |x: usize| u16::try_from(x).unwrap_or(u16::MAX);
+    Some((n(live_slide - o.first_slide + 1), n(o.slides)))
 }
 
 /// Puts `cells` in `model` in place: rows that changed get their new data, and only a different number of rows
@@ -460,6 +471,16 @@ mod tests {
     use slint::platform::{PointerEventButton, WindowEvent};
     use std::sync::Arc;
     use uuid::Uuid;
+
+    #[test]
+    fn live_line_counts_slides_shown_not_pages_written() {
+        // A page of band directions makes no slide: the first of two slides is "1 of 2".
+        let s = crate::sections::refs::kit::song("Verse 1\n(Instrumental)\n\na\n\nb", &[], 1);
+        let views = crate::sections::occurrence_views(&s, Some(0));
+        assert_eq!(slide_in_section(&views, 0), Some((1, 2)));
+        assert_eq!(slide_in_section(&views, 1), Some((2, 2)));
+        assert_eq!(slide_in_section(&views, 9), None);
+    }
 
     #[test]
     fn skip_buttons_make_seek_commands_for_their_row() {

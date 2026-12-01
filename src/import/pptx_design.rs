@@ -27,6 +27,7 @@ use roxmltree::{Document, Node};
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -47,6 +48,8 @@ pub struct Converted {
     pub slides: Vec<Design>,
     /// Objects that came over only as a grey box (or not at all).
     pub lost: usize,
+    /// Shown slides past `MAX_SLIDES`, which were not converted (nothing of theirs is stored).
+    pub left_out: usize,
 }
 
 /// Saves a picture or video's bytes (with its extension) in the store.
@@ -63,9 +66,12 @@ pub fn convert<R: Read + Seek>(r: R, put: Put) -> Option<Converted> {
     let s = (W / cx).min(H / cy);
     let geo = Geo { s, ox: (W - cx * s) / 2.0, oy: (H - cy * s) / 2.0, cx, cy };
     let mut out = Converted::default();
+    let mut shared = Shared::default();
     for (part, xml) in notes::pptx_slides(&mut p)? {
+        // An editable slide set holds MAX_SLIDES: count the rest for the job's note, but store nothing of theirs.
+        if out.slides.len() >= MAX_SLIDES { out.left_out += 1; continue }
         let Some(xml) = xml else { out.slides.push(Design::default()); continue };
-        let mut io = Io { p: &mut p, put: &mut *put };
+        let mut io = Io { p: &mut p, put: &mut *put, shared: &mut shared };
         let (mut d, lost) = slide(&mut io, &geo, &part, &xml, &pres_xml).unwrap_or_default();
         d.notes = notes::slide_notes(&mut p, &part);
         out.lost += lost;
@@ -82,6 +88,39 @@ pub fn read(path: &std::path::Path, put: Put) -> Option<Converted> {
 struct Io<'p, 'q, R> {
     p: &'p mut Package<R>,
     put: Put<'q>,
+    shared: &'p mut Shared,
+}
+
+/// What many slides share (their layout, master and theme, a logo or background picture on the master): read,
+/// charged to the budget and stored once per import, not once per slide. Without this a big deck used up the
+/// budget on repeats and its later slides lost their layout.
+#[derive(Default)]
+struct Shared {
+    parts: HashMap<String, Option<Rc<str>>>,
+    rels: HashMap<String, Rels>,
+    /// By part name and crop (the four sides' bits).
+    pictures: HashMap<(String, [u64; 4]), AssetId>,
+    videos: HashMap<String, AssetId>,
+}
+
+impl<R: Read + Seek> Io<'_, '_, R> {
+    /// A part that many slides share.
+    fn shared_part(&mut self, name: &str) -> Option<Rc<str>> {
+        let key = name.to_ascii_lowercase();
+        if let Some(text) = self.shared.parts.get(&key) { return text.clone() }
+        let text: Option<Rc<str>> = self.p.part(name).map(Rc::from);
+        self.shared.parts.insert(key, text.clone());
+        text
+    }
+
+    /// The relationships of a part that many slides share.
+    fn shared_rels(&mut self, part: &str) -> Rels {
+        let key = part.to_ascii_lowercase();
+        if let Some(rels) = self.shared.rels.get(&key) { return rels.clone() }
+        let rels = rels_of(self.p, part);
+        self.shared.rels.insert(key, rels.clone());
+        rels
+    }
 }
 
 /// From the file's slide to ours.
@@ -103,17 +142,18 @@ fn rel_target(rels: &Rels, kind: &str) -> Option<String> {
 fn slide<R: Read + Seek>(io: &mut Io<R>, geo: &Geo, part: &str, xml: &str, pres_xml: &str) -> Option<(Design, usize)> {
     let slide_rels = rels_of(io.p, part);
     let layout_part = rel_target(&slide_rels, "/slideLayout");
-    let layout_rels = layout_part.as_deref().map(|l| rels_of(io.p, l)).unwrap_or_default();
+    let layout_rels = layout_part.as_deref().map(|l| io.shared_rels(l)).unwrap_or_default();
     let master_part = rel_target(&layout_rels, "/slideMaster");
-    let master_rels = master_part.as_deref().map(|m| rels_of(io.p, m)).unwrap_or_default();
+    let master_rels = master_part.as_deref().map(|m| io.shared_rels(m)).unwrap_or_default();
     let theme_part = rel_target(&master_rels, "/theme");
-    let layout_xml = layout_part.as_deref().and_then(|l| io.p.part(l)).unwrap_or_default();
-    let master_xml = master_part.as_deref().and_then(|m| io.p.part(m)).unwrap_or_default();
-    let theme_xml = theme_part.as_deref().and_then(|t| io.p.part(t)).unwrap_or_default();
+    let layout_xml = layout_part.as_deref().and_then(|l| io.shared_part(l)).unwrap_or_else(|| Rc::from(""));
+    let master_xml = master_part.as_deref().and_then(|m| io.shared_part(m)).unwrap_or_else(|| Rc::from(""));
+    let theme_xml = theme_part.as_deref().and_then(|t| io.shared_part(t)).unwrap_or_else(|| Rc::from(""));
 
-    let sld = Document::parse(xml).ok()?;
-    let layout = Document::parse(&layout_xml).ok();
-    let master = Document::parse(&master_xml).ok();
+    // Depth-checked: `walk` calls itself for each group level.
+    let sld = notes::parse_xml(xml)?;
+    let layout = notes::parse_xml(&layout_xml);
+    let master = notes::parse_xml(&master_xml);
     let theme = Document::parse(&theme_xml).ok();
     let pres = Document::parse(pres_xml).ok();
     let layout = layout.as_ref().map(|d| d.root_element());
@@ -127,7 +167,7 @@ fn slide<R: Read + Seek>(io: &mut Io<R>, geo: &Geo, part: &str, xml: &str, pres_
     let font = |which: &str| theme.as_ref().and_then(|t| t.descendants().find(|n| is(n, which))).and_then(|f| f.children().find(|n| is(n, "latin"))).and_then(|l| attr(&l, "typeface")).unwrap_or("").to_string();
     let styles = master.and_then(|m| m.children().find(|n| is(n, "txStyles")));
     let style = |name: &str| levels(styles.and_then(|s| s.children().find(|n| is(n, name))), &colors);
-    let table_styles = io.p.part("ppt/tableStyles.xml").map(|x| table_styles(&x, &colors, |emu| (emu * geo.s) as f32)).unwrap_or_default();
+    let table_styles = io.shared_part("ppt/tableStyles.xml").map(|x| table_styles(&x, &colors, |emu| (emu * geo.s) as f32)).unwrap_or_default();
     let cv = Conv {
         geo,
         major: font("majorFont"),
@@ -618,7 +658,7 @@ impl<'g, 'a, 'i> Conv<'g, 'a, 'i> {
         let drawings: Vec<&String> = rels.values().filter(|(ty, _)| ty.ends_with("/diagramDrawing")).map(|(_, p)| p).collect();
         let Some(part) = by_data.or_else(|| (drawings.len() == 1).then(|| drawings[0].clone())) else { return false };
         let Some(xml) = io.p.part(&part) else { return false };
-        let Ok(doc) = Document::parse(&xml) else { return false };
+        let Some(doc) = notes::parse_xml(&xml) else { return false };
         let Some(tree) = doc.descendants().find(|n| is(n, "spTree")) else { return false };
         let drels = rels_of(io.p, &part);
         let mut gs = groups.to_vec();
@@ -924,28 +964,26 @@ impl<'g, 'a, 'i> Conv<'g, 'a, 'i> {
         let (_, part) = rels.get(rid)?;
         let ext = part.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         if !PICTURE_EXT.contains(&ext.as_str()) { return None }
-        let bytes = io.p.bytes(part)?;
         let side = |a: &str| crop.and_then(|c| attr(&c, a)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 100_000.0;
         let (l, t, r, b) = (side("l"), side("t"), side("r"), side("b"));
-        if (l, t, r, b) != (0.0, 0.0, 0.0, 0.0) && let Ok(img) = image::load_from_memory(&bytes) {
-            let (w, h) = (img.width() as f64, img.height() as f64);
-            let (x0, y0) = ((w * l.max(0.0)).round(), (h * t.max(0.0)).round());
-            let (x1, y1) = ((w * (1.0 - r.max(0.0))).round(), (h * (1.0 - b.max(0.0))).round());
-            if x1 - x0 >= 1.0 && y1 - y0 >= 1.0 {
-                let cut = img.crop_imm(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
-                let mut png = Vec::new();
-                if cut.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() { return (io.put)(&png, "png") }
-            }
-        }
-        (io.put)(&bytes, &ext)
+        // A picture on the master or layout comes up on every slide: read and store it once.
+        let key = (part.to_ascii_lowercase(), [l, t, r, b].map(f64::to_bits));
+        if let Some(asset) = io.shared.pictures.get(&key) { return Some(asset.clone()) }
+        let asset = put_picture(io, part, &ext, (l, t, r, b))?;
+        io.shared.pictures.insert(key, asset.clone());
+        Some(asset)
     }
 
     fn video<R: Read + Seek>(&self, io: &mut Io<R>, rels: &Rels, rid: &str) -> Option<AssetId> {
         let (_, part) = rels.get(rid)?;
         let ext = part.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         if !super::media::VIDEO.contains(&ext.as_str()) { return None }
+        let key = part.to_ascii_lowercase();
+        if let Some(asset) = io.shared.videos.get(&key) { return Some(asset.clone()) }
         let bytes = io.p.bytes_max(part, MAX_VIDEO)?;
-        (io.put)(&bytes, &ext)
+        let asset = (io.put)(&bytes, &ext)?;
+        io.shared.videos.insert(key, asset.clone());
+        Some(asset)
     }
 
     /// The slide's background (its own, else its layout's, else its master's) as a picture or a box filling the
@@ -1215,6 +1253,22 @@ impl Words {
     fn is_empty(&self) -> bool { matches!(&self.kind, ObjKind::Text { text, .. } if text.trim().is_empty()) }
 }
 
+/// A picture part's bytes into the store, cut by `(left, top, right, bottom)` (fractions taken off each side).
+fn put_picture<R: Read + Seek>(io: &mut Io<R>, part: &str, ext: &str, (l, t, r, b): (f64, f64, f64, f64)) -> Option<AssetId> {
+    let bytes = io.p.bytes(part)?;
+    if (l, t, r, b) != (0.0, 0.0, 0.0, 0.0) && let Ok(img) = image::load_from_memory(&bytes) {
+        let (w, h) = (img.width() as f64, img.height() as f64);
+        let (x0, y0) = ((w * l.max(0.0)).round(), (h * t.max(0.0)).round());
+        let (x1, y1) = ((w * (1.0 - r.max(0.0))).round(), (h * (1.0 - b.max(0.0))).round());
+        if x1 - x0 >= 1.0 && y1 - y0 >= 1.0 {
+            let cut = img.crop_imm(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
+            let mut png = Vec::new();
+            if cut.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() { return (io.put)(&png, "png") }
+        }
+    }
+    (io.put)(&bytes, ext)
+}
+
 fn tree<'a, 'i>(n: Option<Node<'a, 'i>>) -> Option<Node<'a, 'i>> { n.and_then(|n| n.descendants().find(|c| is(c, "spTree"))) }
 
 fn body_pr<'a, 'i>(n: Option<Node<'a, 'i>>) -> Option<Node<'a, 'i>> {
@@ -1233,6 +1287,11 @@ fn name_of(n: Node) -> String {
 }
 
 fn only_pptx() -> String { crate::tr!("Only .pptx and .odp files can come in as editable slides. Add it as pictures instead.") }
+
+/// The job's note when a file has more shown slides than an editable slide set holds.
+pub fn left_out_note(total: usize) -> String {
+    crate::tr!("Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck.", max = MAX_SLIDES, total = total)
+}
 
 /// The job's note when some objects came over only as grey boxes.
 pub fn lost_note(n: usize) -> String {
@@ -1263,8 +1322,8 @@ async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &Can
             Ok(Kind::Ooxml { .. }) => {}
             Ok(Kind::Odp) => {
                 let odp = super::odp_design::odp_to_designs(&f, &a.store)?;
-                let note = (odp.placeholders > 0).then(|| super::strings::odp_placeholders(odp.placeholders));
-                return Ok((odp.designs, note));
+                let lost = (odp.placeholders > 0).then(|| super::strings::odp_placeholders(odp.placeholders));
+                return Ok((odp.designs, notes_of(odp.left_out, lost)));
             }
             Ok(Kind::Encrypted) => return Err(sniff::encrypted()),
             _ => return Err(only_pptx()),
@@ -1281,10 +1340,11 @@ async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &Can
         };
         let made = read(&f, &mut put).ok_or_else(sniff::not_presentation)?;
         if c.is_cancelled() { return Err(CANCELLED.into()) }
-        Ok((made.slides, (made.lost > 0).then(|| lost_note(made.lost))))
+        Ok((made.slides, notes_of(made.left_out, (made.lost > 0).then(|| lost_note(made.lost)))))
     }).await.map_err(|_| slide_not_saved())??;
     let (mut slides, note) = made;
     if slides.is_empty() { return Err(pdf_no_slides()) }
+    // The converters already stop at MAX_SLIDES (and say so in the note); this only makes sure.
     slides.truncate(MAX_SLIDES);
     let item = ServiceItem { id: Uuid::new_v4(), kind: ItemKind::Design { title, slides }, background: None, notes: String::new(), theme: None };
     let id = item.id;
@@ -1292,6 +1352,15 @@ async fn run(app: &Arc<App>, job: Uuid, file: &Path, title: String, cancel: &Can
     app.job_result(job, id);
     if let Some(note) = note { app.job_note(job, note) }
     Ok(())
+}
+
+/// The job keeps one note, so slides left out and objects lost go into it together.
+fn notes_of(left_out: usize, lost: Option<String>) -> Option<String> {
+    let left_out = (left_out > 0).then(|| left_out_note(MAX_SLIDES + left_out));
+    match (left_out, lost) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    }
 }
 
 #[cfg(test)]

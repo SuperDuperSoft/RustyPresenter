@@ -133,6 +133,29 @@ fn hold_stops_moves() {
 }
 
 #[test]
+fn the_practice_clock_does_not_flip_the_slide_when_a_hold_ends() {
+    // Slide times from practice: 4 s a slide. The singers are surely heard on slide 1, then Hold is on for
+    // longer than that while the band plays on. Releasing Hold must not flip the slide on the old words.
+    let host = Fake::song(Mode::Auto);
+    host.change(|l| { l.order = vec![0, 1, 2]; l.secs = vec![4.0, 4.0, 4.0] });
+    let mut e = Engine::new();
+    let mut t = 0.0;
+    sing(&mut e, host.as_ref(), "amazing grace how sweet the sound", &mut t);
+    assert_eq!(host.shown(), Vec::<String>::new());
+    e.set_hold(true);
+    for _ in 0..100 {
+        t += 0.1;
+        e.step(host.as_ref(), t, Some(FollowEvent::Voice(Voice::Singing, t)));
+    }
+    e.set_hold(false);
+    for _ in 0..10 {
+        t += 0.1;
+        e.step(host.as_ref(), t, Some(FollowEvent::Voice(Voice::Singing, t)));
+    }
+    assert_eq!(host.shown(), Vec::<String>::new(), "nothing sung since the hold: the slide stays");
+}
+
+#[test]
 fn video_playing_never_moves() {
     let host = Fake::song(Mode::Auto);
     host.change(|l| l.video_playing = true);

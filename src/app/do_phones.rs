@@ -14,7 +14,8 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
         // ---- phone remote ----
         "pair/start" => {
             let (pin, secret) = (random_pin(), random_token());
-            let url = app.lan_url.clone().unwrap_or_default();
+            // The address as it is now: it follows the computer to a new network.
+            let url = crate::network::lan_url(app).unwrap_or_default();
             let qr = (!url.is_empty()).then(|| pair_qr_svg(&pair_link(&url, &secret))).flatten();
             *app.pairing.lock().unwrap() = Some(Pairing { pin: pin.clone(), secret, until: Instant::now() + Duration::from_secs(120), failures: 0 });
             Ok(json!({ "pin": pin, "url": url, "qr": qr, "seconds": 120 }))

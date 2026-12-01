@@ -23,7 +23,15 @@ thread_local! {
     static STYLE: RefCell<Option<StyleCopy>> = const { RefCell::new(None) };
     /// The objects copied with Ctrl+C or Ctrl+X, to paste on any slide while the app runs.
     static OBJECTS: RefCell<Vec<crate::design::Obj>> = const { RefCell::new(Vec::new()) };
+    /// A drag moved something and the full redraw (picture and slide list) is waiting for `DRAG_DRAW`.
+    static DRAW_DUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// While dragging, the picture and the slide list are drawn at most this often (each mouse move only moves the
+/// outlines): the window's thread also draws the room's screens.
+const DRAG_DRAW: std::time::Duration = std::time::Duration::from_millis(30);
+/// Thumbnails kept before those of slides no longer in the item are let go.
+const THUMBS_KEPT: usize = 400;
 
 /// The size the slide in the middle is drawn at, and each slide in the list.
 const PICTURE: (u32, u32) = (960, 540);
@@ -81,14 +89,20 @@ impl Session {
         Image::from_rgba8(thumbs::compose(&job, size, &self.renderer, &self.store))
     }
 
-    fn thumb(&self, d: &Design) -> Image {
-        let key = serde_json::to_string(d).unwrap_or_default();
-        if let Some(i) = self.thumbs.borrow().get(&key) { return i.clone() }
+    /// The thumbnail of `d`, kept by its content (`key`, from `thumb_key`), so an undo finds it again.
+    fn thumb(&self, key: &str, d: &Design) -> Image {
+        if let Some(i) = self.thumbs.borrow().get(key) { return i.clone() }
         let img = self.draw(d, THUMB);
-        let mut t = self.thumbs.borrow_mut();
-        if t.len() > 400 { t.clear() }
-        t.insert(key, img.clone());
+        self.thumbs.borrow_mut().insert(key.to_string(), img.clone());
         img
+    }
+
+    fn thumb_key(d: &Design) -> String { serde_json::to_string(d).unwrap_or_default() }
+
+    /// Too many kept: only the slides' own thumbnails stay (clearing them all would draw every slide again at once).
+    fn prune_thumbs(&self, keys: &[String]) {
+        let mut t = self.thumbs.borrow_mut();
+        if t.len() > THUMBS_KEPT { t.retain(|k, _| keys.contains(k)) }
     }
 }
 
@@ -118,20 +132,14 @@ fn shape_index(s: Shape) -> i32 { match s { Shape::Rect => 0, Shape::Ellipse => 
 /// Puts the session into the dialog's global.
 fn show(g: &DesignDlg, ss: &Session) {
     let ed = &ss.ed;
-    let slides: Vec<DesignSlideVm> = ed.slides.iter().enumerate().map(|(i, d)| DesignSlideVm {
-        name: s::slide_name(i + 1).into(), thumb: ss.thumb(d), builds: i32::from(d.steps()), selected: i == ed.at,
+    let keys: Vec<String> = ed.slides.iter().map(Session::thumb_key).collect();
+    let slides: Vec<DesignSlideVm> = ed.slides.iter().zip(&keys).enumerate().map(|(i, (d, key))| DesignSlideVm {
+        name: s::slide_name(i + 1).into(), thumb: ss.thumb(key, d), builds: i32::from(d.steps()), selected: i == ed.at,
     }).collect();
+    ss.prune_thumbs(&keys);
     g.set_slides(ModelRc::new(VecModel::from(slides)));
     g.set_picture(ss.draw(ed.slide(), PICTURE));
-    let objects: Vec<DesignObjVm> = ed.slide().objects.iter().map(|o| DesignObjVm {
-        id: o.id.to_string().into(), x: o.rect.x, y: o.rect.y, w: o.rect.w, h: o.rect.h, rotation: o.rotation, selected: ed.sel.contains(&o.id),
-    }).collect();
-    g.set_objects(ModelRc::new(VecModel::from(objects)));
-    let guides: Vec<DesignGuideVm> = ed.guides.iter().map(|g| match g {
-        Guide::V(at) => DesignGuideVm { vertical: true, at: *at },
-        Guide::H(at) => DesignGuideVm { vertical: false, at: *at },
-    }).collect();
-    g.set_guides(ModelRc::new(VecModel::from(guides)));
+    show_outlines(g, ss);
     g.set_can_undo(ed.can_undo());
     g.set_can_redo(ed.can_redo());
     g.set_pen(ss.pen);
@@ -143,6 +151,26 @@ fn show(g: &DesignDlg, ss: &Session) {
     g.set_transition_ms(d.transition.ms as i32);
     if g.get_notes().as_str() != d.notes { g.set_notes(d.notes.as_str().into()) }
     show_path(g, ss);
+    show_panel(g, ss);
+}
+
+/// The objects' outlines and the snapping guides: cheap, so a drag shows them at every mouse move.
+fn show_outlines(g: &DesignDlg, ss: &Session) {
+    let ed = &ss.ed;
+    let objects: Vec<DesignObjVm> = ed.slide().objects.iter().map(|o| DesignObjVm {
+        id: o.id.to_string().into(), x: o.rect.x, y: o.rect.y, w: o.rect.w, h: o.rect.h, rotation: o.rotation, selected: ed.sel.contains(&o.id),
+    }).collect();
+    g.set_objects(ModelRc::new(VecModel::from(objects)));
+    let guides: Vec<DesignGuideVm> = ed.guides.iter().map(|g| match g {
+        Guide::V(at) => DesignGuideVm { vertical: true, at: *at },
+        Guide::H(at) => DesignGuideVm { vertical: false, at: *at },
+    }).collect();
+    g.set_guides(ModelRc::new(VecModel::from(guides)));
+}
+
+/// The side panel: the chosen object's fields.
+fn show_panel(g: &DesignDlg, ss: &Session) {
+    let ed = &ss.ed;
     let Some(o) = ed.primary() else { return };
     g.set_kind(kind_index(&o.kind));
     g.set_mixed(match &o.kind {
@@ -422,6 +450,8 @@ pub fn open(op: &Rc<Operator>, item: Option<Uuid>) {
     show(&g, &ss);
     let ss = Rc::new(RefCell::new(ss));
     connect(op, &ss);
+    // Esc or X asks "discard?" as Cancel does, so unsaved slides are not lost to a stray key.
+    op.on_dialog_close_request(move |op| cancel(op, &ss));
 }
 
 /// Runs `f` on the session, then redraws; an error from `f` shows as a toast.
@@ -430,7 +460,36 @@ fn with(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>, f: impl FnOnce(&mut Sessio
     if ss.borrow_mut().preview.take().is_some() { op.ui.global::<DesignDlg>().set_previewing(false); op.ui.global::<DesignDlg>().set_preview_sprites(ModelRc::default()) }
     let r = f(&mut ss.borrow_mut());
     show(&op.ui.global::<DesignDlg>(), &ss.borrow());
+    // Drawn in full now: a drag's waiting redraw is not needed.
+    DRAW_DUE.with(|d| d.set(false));
     if let Err(e) = r { op.toast(e, true) }
+}
+
+/// A drag's mouse move (an object, the pen or a motion path's dot): the change, the outlines, the path and the
+/// panel at once; the picture and the slide list a moment later, once for many moves (`DRAG_DRAW`). The release
+/// goes through `with`, so the final state is always drawn in full.
+fn with_drag(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>, f: impl FnOnce(&mut Session)) {
+    if op.dialog().is_none_or(|d| !matches!(d, DialogKind::Design(_))) { return }
+    if ss.borrow().preview.is_some() { return with(op, ss, |e| { f(e); Ok(()) }) }
+    f(&mut ss.borrow_mut());
+    let g = op.ui.global::<DesignDlg>();
+    {
+        let s = ss.borrow();
+        show_outlines(&g, &s);
+        g.set_can_undo(s.ed.can_undo());
+        g.set_can_redo(s.ed.can_redo());
+        show_path(&g, &s);
+        show_panel(&g, &s);
+    }
+    if DRAW_DUE.with(|d| d.replace(true)) { return }
+    let (me, ss) = (Rc::downgrade(op), Rc::downgrade(ss));
+    slint::Timer::single_shot(DRAG_DRAW, move || {
+        // Drawn in full since (a release, any other change): nothing left to do.
+        if !DRAW_DUE.with(|d| d.replace(false)) { return }
+        let (Some(op), Some(ss)) = (me.upgrade(), ss.upgrade()) else { return };
+        if op.dialog().is_none_or(|d| !matches!(d, DialogKind::Design(_))) { return }
+        show(&op.ui.global::<DesignDlg>(), &ss.borrow());
+    });
 }
 
 /// Ctrl+Alt+C: the chosen object's style is kept to paste.
@@ -498,7 +557,10 @@ fn connect(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>) {
     on!(on_press, fallible |e, x: f32, y: f32, tx: f32, ty: f32, add: bool, free: bool| {
         if e.pen { e.ed.pen_down((x, y), PEN_COLOR, PEN_WIDTH) } else { e.ed.press((x, y), (tx, ty), add, free); Ok(()) }
     });
-    on!(on_drag, |e, x: f32, y: f32| if e.pen { e.ed.pen_to((x, y)) } else { e.ed.drag_to((x, y)) });
+    let (me, ss2) = (Rc::downgrade(op), ss.clone());
+    g.on_drag(move |x, y| if let Some(op) = me.upgrade() {
+        with_drag(&op, &ss2, |e| if e.pen { e.ed.pen_to((x, y)) } else { e.ed.drag_to((x, y)) })
+    });
     on!(on_release, |e| if e.pen { e.ed.pen_up() } else { e.ed.release() });
     on!(on_nudge, |e, k: i32, shift: bool| e.ed.nudge([Nudge::Left, Nudge::Right, Nudge::Up, Nudge::Down][k.clamp(0, 3) as usize], shift));
     on!(on_remove, |e| e.ed.delete());
@@ -557,10 +619,13 @@ fn connect(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>) {
     on!(on_anim_amount_changed, |e, v: i32| e.set_anim(Some(Field::AnimAmount), |a| a.amount = Some(v as f32)));
     on!(on_anim_path_changed, |e, x: i32, y: i32| e.set_anim(Some(Field::AnimPath), |a| a.path = Some(crate::design::MotionPath::line((x as f32, y as f32)))));
     on!(on_anim_preset, |e, n: i32| e.set_anim(None, |a| a.path = Some(motion_preset(n))));
-    on!(on_anim_path_drag, |e, which: i32, x: f32, y: f32| if let Some((path, from)) = e.path_from() {
-        let to = (x.clamp(-50.0, 150.0) - from.0, y.clamp(-50.0, 150.0) - from.1);
-        let path = if which == 1 { drag_path_bend(&path, to) } else { drag_path_end(&path, to) };
-        e.set_anim(Some(Field::AnimPath), |a| a.path = Some(path));
+    let (me, ss2) = (Rc::downgrade(op), ss.clone());
+    g.on_anim_path_drag(move |which, x, y| if let Some(op) = me.upgrade() {
+        with_drag(&op, &ss2, |e| if let Some((path, from)) = e.path_from() {
+            let to = (x.clamp(-50.0, 150.0) - from.0, y.clamp(-50.0, 150.0) - from.1);
+            let path = if which == 1 { drag_path_bend(&path, to) } else { drag_path_end(&path, to) };
+            e.set_anim(Some(Field::AnimPath), |a| a.path = Some(path));
+        })
     });
     let (me, ss2) = (Rc::downgrade(op), ss.clone());
     g.on_preview(move || if let Some(op) = me.upgrade() { toggle_preview(&op, &ss2) });

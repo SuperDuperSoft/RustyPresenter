@@ -4,13 +4,19 @@
 use std::{
     io::{self, BufReader, Read, Write},
     net::TcpStream,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// The biggest message the phone takes in. The computer only ever answers with a small tally-light text, so this
+/// is generous; it stops a broken or hostile computer filling the phone's memory.
+const MAX_MESSAGE: u64 = 1 << 20;
 
 pub struct Socket {
     read: BufReader<TcpStream>,
     write: TcpStream,
     seed: u64,
+    /// The wait for any one read; one whole message may take twice this.
+    timeout: Duration,
 }
 
 /// A message from the computer.
@@ -77,7 +83,7 @@ impl Socket {
         let mut read = BufReader::new(s);
         let (status, _) = crate::http::read_head(&mut read)?;
         if status != 101 { return Err(io::Error::other(format!("status {status}"))) }
-        Ok(Socket { read, write, seed })
+        Ok(Socket { read, write, seed, timeout })
     }
 
     pub fn send_binary(&mut self, data: &[u8]) -> io::Result<()> {
@@ -90,28 +96,52 @@ impl Socket {
         let _ = self.write.write_all(&frame(8, &[], mask));
     }
 
-    /// The next message (pings are answered on the way).
+    /// Fills `buf`, but gives up with `TimedOut` once `deadline` passes, even when bytes keep trickling in (the
+    /// socket's own timeout only counts the wait for each read).
+    fn read_by(&mut self, buf: &mut [u8], deadline: Instant) -> io::Result<()> {
+        let mut at = 0;
+        while at < buf.len() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() { return Err(io::ErrorKind::TimedOut.into()) }
+            self.read.get_ref().set_read_timeout(Some(left.min(self.timeout).max(Duration::from_millis(1))))?;
+            match self.read.read(&mut buf[at..]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => at += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// The next message (pings are answered on the way). A message that is too big, broken, or never finishes
+    /// (endless pings or pieces) is an error, so the camera loop drops the link and can still be stopped.
     pub fn recv(&mut self) -> io::Result<Message> {
+        let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
+        let deadline = Instant::now() + self.timeout * 2;
         let mut whole = Vec::new();
         let mut kind = 0u8;
         loop {
             let mut h = [0u8; 2];
-            self.read.read_exact(&mut h)?;
+            self.read_by(&mut h, deadline)?;
             let (fin, op) = (h[0] & 0x80 != 0, h[0] & 0x0F);
             let masked = h[1] & 0x80 != 0;
             let mut len = u64::from(h[1] & 0x7F);
-            if len == 126 { let mut b = [0u8; 2]; self.read.read_exact(&mut b)?; len = u64::from(u16::from_be_bytes(b)) }
-            else if len == 127 { let mut b = [0u8; 8]; self.read.read_exact(&mut b)?; len = u64::from_be_bytes(b) }
-            if len > 16 << 20 { return Err(io::Error::new(io::ErrorKind::InvalidData, "message too big")) }
+            if len == 126 { let mut b = [0u8; 2]; self.read_by(&mut b, deadline)?; len = u64::from(u16::from_be_bytes(b)) }
+            else if len == 127 { let mut b = [0u8; 8]; self.read_by(&mut b, deadline)?; len = u64::from_be_bytes(b) }
+            // Control frames are small and whole (RFC 6455); the pieces of one message together stay under the cap.
+            if op >= 8 && (len > 125 || !fin) { return Err(bad("bad control frame")) }
+            if (whole.len() as u64).saturating_add(len) > MAX_MESSAGE { return Err(bad("message too big")) }
             let mut mask = [0u8; 4];
-            if masked { self.read.read_exact(&mut mask)? }
+            if masked { self.read_by(&mut mask, deadline)? }
             let mut payload = vec![0u8; len as usize];
-            self.read.read_exact(&mut payload)?;
+            self.read_by(&mut payload, deadline)?;
             if masked { for (i, b) in payload.iter_mut().enumerate() { *b ^= mask[i % 4] } }
             match op {
                 8 => return Ok(Message::Closed),
                 9 => { let m = (next(&mut self.seed) as u32).to_le_bytes(); self.write.write_all(&frame(10, &payload, m))?; continue }
                 10 => continue,
+                0 if kind == 0 => return Err(bad("a piece with no start")),
                 0 => whole.extend(payload),
                 _ => { kind = op; whole = payload }
             }
@@ -170,6 +200,46 @@ mod tests {
         assert_eq!(got, picture);
         assert!(head.starts_with("GET /camera/ws?name=Balcony HTTP/1.1\r\n") && head.contains("Cookie: rp_session=tok\r\n"), "{head}");
         assert!(head.contains("Sec-WebSocket-Version: 13") && head.contains("Upgrade: websocket"));
+    }
+
+    /// A computer that accepts the camera and then sends `frames` from a thread until the phone hangs up.
+    fn serve_frames(frames: impl FnOnce(&mut TcpStream) + Send + 'static) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            loop { let mut line = String::new(); if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break } }
+            s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n").unwrap();
+            frames(&mut s);
+        });
+        host
+    }
+
+    #[test]
+    fn a_message_in_endless_pieces_is_refused() {
+        let host = serve_frames(|s| {
+            // A text start without its end, then 64 KB pieces for ever.
+            let _ = s.write_all(&[0x01, 1, b'x']);
+            let piece = [&[0x00u8, 127][..], &65536u64.to_be_bytes()[..], &[0u8; 65536][..]].concat();
+            while s.write_all(&piece).is_ok() {}
+        });
+        let mut sock = Socket::connect(&host, "/camera/ws", None, Duration::from_secs(2)).unwrap();
+        let e = sock.recv().unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+    }
+
+    #[test]
+    fn endless_pings_do_not_hold_the_camera() {
+        let host = serve_frames(|s| {
+            while s.write_all(&[0x89, 0]).is_ok() { std::thread::sleep(Duration::from_millis(50)) }
+        });
+        let mut sock = Socket::connect(&host, "/camera/ws", None, Duration::from_secs(1)).unwrap();
+        let t = Instant::now();
+        let e = sock.recv().unwrap_err();
+        // The last short wait may itself run out first: Linux and Android call that WouldBlock.
+        assert!(matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
     }
 
     #[test]

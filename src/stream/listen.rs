@@ -118,6 +118,46 @@ pub fn sink_of(name: &str) -> Option<&str> {
     name.strip_prefix("pipewire/").or_else(|| name.strip_prefix("pulse/")).filter(|s| !s.is_empty())
 }
 
+/// Whether output `a` and output `b` are the same, each by its own id (`None`: the computer's default output,
+/// `default`: which that is, when it could be found). A default that could not be found is taken as the same, to
+/// be safe.
+pub fn same_output(a: Option<&str>, b: Option<&str>, default: Option<&str>) -> bool {
+    match (a.or(default), b.or(default)) {
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+        _ => true,
+    }
+}
+
+/// Whether listening on output `listen` while the PC's sound is captured from output `pc` (both as Settings keeps
+/// them) would send every sound round again and again: what Listen plays on the captured output is captured once
+/// more and mixed back into the stream, an echo without end on the stream, the recording and the room. Then
+/// Listen must not start. Asks the computer which output is the default (a moment).
+pub fn would_echo(listen: &str, pc: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let (a, b) = (super::pc_sound::device_id(listen), super::pc_sound::device_id(pc));
+        let (a, b) = ((!a.is_empty()).then_some(a), (!b.is_empty()).then_some(b));
+        // Two outputs named alike need no asking.
+        if a.is_some() && b.is_some() { return same_output(a, b, None) }
+        same_output(a, b, windows::default_output().as_deref())
+    }
+    #[cfg(not(windows))]
+    {
+        // A Mac: Listen plays on the default output, and whether the capture hears it depends on how the loopback
+        // device is fed, which cannot be told from here. Taken as no echo, as before this check: switching Listen
+        // off on every Mac would stop setups that work (a loopback fed by the app, headphones as the default).
+        if crate::platform::tools::OS == crate::platform::tools::Os::MacOs { return false }
+        // Linux: the sink Listen plays to, and the sink whose monitor is captured.
+        let monitor = super::pc_sound::monitor_of(pc);
+        let captured = monitor.strip_suffix(".monitor").filter(|_| monitor != "@DEFAULT_MONITOR@");
+        let (a, b) = (sink_of(listen), captured);
+        if a.is_some() && b.is_some() { return same_output(a, b, None) }
+        let default = std::process::Command::new("pactl").arg("get-default-sink").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty());
+        same_output(a, b, default.as_deref())
+    }
+}
+
 /// `pacat`'s arguments: raw 48 kHz stereo float from its input, to `sink` (`None`: the default output).
 pub fn pacat_args(sink: Option<&str>) -> Vec<String> {
     let mut a = vec!["--playback".to_string(), "--raw".into(), "--format=float32le".into(), format!("--rate={RATE}"), format!("--channels={CHANNELS}"),
@@ -173,8 +213,25 @@ mod windows {
     use super::*;
     use ::windows::Win32::Media::Audio::{AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient,
         IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender};
-    use ::windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use ::windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
     use ::windows::core::HSTRING;
+
+    /// The id of the computer's default output, as `pc_sound::device_id` gives one; `None` when it cannot be found.
+    /// Asked on a thread of its own, so COM is set up the way this needs whatever the caller's thread has.
+    pub fn default_output() -> Option<String> {
+        std::thread::spawn(|| {
+            // SAFETY: COM is set up for this short thread only, before any COM call on it; the id Windows allocates
+            // is copied and freed.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let id = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?.GetId().ok()?;
+                let text = id.to_string().ok();
+                CoTaskMemFree(Some(id.0 as *const core::ffi::c_void));
+                text
+            }
+        }).join().ok().flatten()
+    }
 
     struct Opened { client: IAudioClient, render: IAudioRenderClient, frames: u32 }
 
@@ -261,6 +318,8 @@ pub mod tr {
     pub fn off() -> String { tr!("Off") }
     pub fn usual() -> String { tr!("This computer's usual output") }
     pub fn not_started(e: &str) -> String { tr!("Listening to the stream could not start: {error}", error = e) }
+    /// Listen is on the output the stream takes this computer's sound from (`would_echo`).
+    pub fn would_echo() -> String { tr!("Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound.") }
 }
 
 #[cfg(test)]
@@ -281,6 +340,17 @@ mod tests {
         h.push(&second);
         assert_eq!(h.frames(), RATE as usize / 4);
         assert_eq!(h.take(1), [second[second.len() - RATE as usize / 2], second[second.len() - RATE as usize / 2 + 1]]);
+    }
+
+    #[test]
+    fn listening_on_the_captured_output_is_an_echo() {
+        assert!(same_output(Some("{A}"), Some("{a}"), None), "the same output, however written");
+        assert!(!same_output(Some("{A}"), Some("{B}"), None));
+        // The default output, named and not.
+        assert!(same_output(None, Some("{A}"), Some("{A}")));
+        assert!(!same_output(None, Some("{B}"), Some("{A}")));
+        assert!(same_output(None, None, None), "both the default");
+        assert!(same_output(None, Some("{B}"), None), "a default that cannot be found is taken as the same");
     }
 
     #[test]

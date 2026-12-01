@@ -6,6 +6,10 @@ on:
     branches-ignore: [redesign-media-library]
   pull_request:
 
+# These jobs only check out and build: the token needs to read the code, nothing more.
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -24,8 +28,10 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
@@ -88,9 +94,11 @@ jobs:
           else
             echo "::warning::libmpv-r$LIBMPV_REV is not pinned in packaging/pins.env yet; gated video tests skipped"
           fi
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
         if: steps.pin.outputs.pinned == 'true'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.pin.outputs.pinned == 'true'
       # The same download and sha256 checks as the installers; also stages pdfium.
       - name: Download libmpv
@@ -117,8 +125,10 @@ jobs:
       SLINT_EMIT_DEBUG_INFO: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: experiments/c4-ui-testing
       # slint (default-features off: std + compat-1-2, no winit/linuxkms backends) plus
@@ -140,7 +150,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
       # mpv-Copyright.txt and pdfium-LICENSE.txt are placeholders until make-installer.cmd has fetched the real
       # texts on the PC and they are committed (each placeholder's first lines say how).
       - name: Licence files are the real texts

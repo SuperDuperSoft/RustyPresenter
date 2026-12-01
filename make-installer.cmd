@@ -101,7 +101,7 @@ if "%DRY%"=="0" goto real_run
 echo.
 echo == Dry run: nothing is fetched, built, downloaded or changed.
 if "%MODE%"=="branch" echo == Would run: git -C "%WT%" checkout --detach --no-overwrite-ignore "%BRANCH%"
-echo == Would run in %SRC%: cargo build --release  (output to %OUT%\build.txt)
+echo == Would run in %SRC%: cargo build --release --locked  (output to %OUT%\build.txt)
 if not defined BASH goto no_bash
 if not exist "%SRC%\packaging\windows\make-installer.sh" (
   echo == Would run packaging\windows\make-installer.sh from %SRC% once the branch is checked out.
@@ -142,7 +142,9 @@ for /f %%c in ('git -C "%SRC%" rev-parse --short HEAD 2^>nul') do set "COMMIT=%%
 cd /d "%SRC%"
 echo.
 echo Building RustyPresenter (%COMMIT%). This window stays quiet until it is done (5-10 minutes)...
-cargo build --release > "%OUT%\build.txt" 2>&1
+rem --locked: the setup file holds exactly the crates in the committed Cargo.lock (and THIRD-PARTY-LICENSES.txt),
+rem never fresh ones cargo would pick when Cargo.toml and Cargo.lock disagree.
+cargo build --release --locked > "%OUT%\build.txt" 2>&1
 if errorlevel 1 goto build_failed
 
 echo.
@@ -182,6 +184,7 @@ exit /b 1
 echo.
 echo The build failed. Claude can read the details in:
 echo   %OUT%\build.txt
+echo If it mentions --locked, Cargo.lock in the code is out of date: a plain build with try-latest.cmd updates it.
 pause
 exit /b 1
 

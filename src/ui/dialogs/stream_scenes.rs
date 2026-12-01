@@ -367,6 +367,8 @@ pub fn open(op: &Rc<Operator>) {
     wire(op, &st);
     show(op, &st);
     op.on_dialog_close(|op| if super::settings::is_open(op) { super::settings_window::raise(op) });
+    // Esc or X asks first, as Cancel does, when something changed.
+    op.on_dialog_close_request(move |op| cancel(op, &st));
 }
 
 fn file_name(path: &str) -> String {

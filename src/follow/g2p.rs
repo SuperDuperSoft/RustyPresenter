@@ -200,28 +200,38 @@ fn stem(s: &str) -> String {
 /// The last sound of `p` (an IPA string).
 fn ends_with_any(p: &str, ends: &[&str]) -> bool { ends.iter().any(|e| p.ends_with(e)) }
 
-fn english(w: &str) -> String {
+/// The most endings taken off one word ("carelessnesses" has four). A made-up word of thousands of "ing"s in a
+/// song would otherwise go one call deeper per ending, until the follower's thread runs out of stack and the
+/// app is gone mid-service.
+const ENDINGS_MAX: u32 = 8;
+
+fn english(w: &str) -> String { english_at(w, ENDINGS_MAX) }
+
+/// `english`, with `rounds` endings still to be taken off; then the rest is read by the letter rules.
+fn english_at(w: &str, rounds: u32) -> String {
     if let Some(p) = exception(w) { return p.to_string() }
     let n = w.len();
+    if rounds == 0 { return rules(w.as_bytes()) }
+    let deeper = rounds - 1;
     // Endings: the stem's sounds and the ending's.
     if n > 4 && w.ends_with("ing") {
-        return format!("{}ɪŋ", english(&stem(&w[..n - 3])));
+        return format!("{}ɪŋ", english_at(&stem(&w[..n - 3]), deeper));
     }
     if n > 3 && w.ends_with("ed") && !w.ends_with("eed") {
-        let p = english(&stem(&w[..n - 2]));
+        let p = english_at(&stem(&w[..n - 2]), deeper);
         let end = if ends_with_any(&p, &["t", "d"]) { "ᵻd" } else if ends_with_any(&p, &["p", "k", "f", "s", "ʃ", "tʃ", "θ"]) { "t" } else { "d" };
         return format!("{p}{end}");
     }
     if n > 3 && w.ends_with('s') && !w.ends_with("ss") && !w.ends_with("us") && !w.ends_with("is") {
-        let p = english(&w[..n - 1]);
+        let p = english_at(&w[..n - 1], deeper);
         let end = if ends_with_any(&p, &["s", "z", "ʃ", "ʒ"]) { "ᵻz" } else if ends_with_any(&p, &["p", "t", "k", "f", "θ"]) { "s" } else { "z" };
         return format!("{p}{end}");
     }
     // "glorify", "magnify", "satisfy": the last "y" is "eye" (not in "fluffy").
     if n > 4 && w.ends_with("fy") && !w.ends_with("ffy") { return format!("{}aɪ", rules(&w.as_bytes()[..n - 1])) }
-    if n > 4 && w.ends_with("ly") { return format!("{}li", english(&w[..n - 2])) }
-    if n > 5 && w.ends_with("ness") { return format!("{}nəs", english(&w[..n - 4])) }
-    if n > 4 && w.ends_with("ful") { return format!("{}fəl", english(&w[..n - 3])) }
+    if n > 4 && w.ends_with("ly") { return format!("{}li", english_at(&w[..n - 2], deeper)) }
+    if n > 5 && w.ends_with("ness") { return format!("{}nəs", english_at(&w[..n - 4], deeper)) }
+    if n > 4 && w.ends_with("ful") { return format!("{}fəl", english_at(&w[..n - 3], deeper)) }
     rules(w.as_bytes())
 }
 

@@ -286,6 +286,20 @@ async fn going_live_on_twitch_sets_the_title_and_gets_the_key() {
     assert!(prepare(client(), &ends, &ids(), &d, "u9|gracechurch|used", &details()).await.is_err());
 }
 
+/// Twitch's refresh token works once: the new one is kept as soon as it comes, even when going live then fails
+/// (here Twitch refuses the title), so the next Go Live still signs in.
+#[tokio::test]
+async fn a_twitch_renewal_is_kept_even_when_going_live_then_fails() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let base = serve(seen.clone()).await;
+    let ends = Ends::at(&base);
+    let store = crate::stream::keys::app_store();
+    let d = Destination { id: Uuid::from_u128(super::super::BUILT_IN[2].1), service: Service::Twitch, on: true, ..Default::default() };
+    keep(store.as_ref(), d.id, "GraceChurch", "u8|gracechurch|trt").unwrap();
+    assert!(prepare(client(), &ends, &ids(), &d, "u8|gracechurch|trt", &details()).await.is_err());
+    assert_eq!(kept(store.as_ref(), d.id), Some(("GraceChurch".to_string(), "u8|gracechurch|trt2".to_string())));
+}
+
 /// A service longer than an hour: YouTube's access runs out after one, so it is renewed before it does.
 #[tokio::test]
 async fn a_youtube_broadcast_keeps_its_sign_in_fresh_through_a_long_service() {

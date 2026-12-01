@@ -45,6 +45,20 @@ static BACKUP_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// §4.7). Older data is brought up to it once, at load, by the steps in `upgrade_format`; newer data opens read-only.
 pub const SUPPORTED_FORMAT: u32 = 2;
 
+/// Why `Store::load_checked` failed. Only `Unreadable` (the file is there but what it holds cannot be used) is a
+/// reason to offer a backup; a file another program holds, or an update that could not keep a copy first, is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    Unreadable(String),
+    Other(String),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self { LoadError::Unreadable(m) | LoadError::Other(m) => f.write_str(m) }
+    }
+}
+
 /// What `Store::load_full` read.
 #[derive(Debug)]
 pub struct Loaded {
@@ -68,16 +82,30 @@ impl Store {
 
     pub fn load(&self) -> Result<Data, String> { self.load_full().map(|l| l.data) }
 
+    /// `load_checked`, with the reason as text.
+    pub fn load_full(&self) -> Result<Loaded, String> { self.load_checked().map_err(|e| e.to_string()) }
+
     /// Reads `data.json`: older data is brought up to `SUPPORTED_FORMAT` and saved at once (after a "before-update"
     /// backup), newer data opens read-only, then `Data::after_load` runs (its changes saved unless read-only).
-    pub fn load_full(&self) -> Result<Loaded, String> {
-        let unreadable = |e: &dyn std::fmt::Display| crate::tr!(
+    /// A save here that fails does not stop the start: the data was read, and the next save writes it.
+    pub fn load_checked(&self) -> Result<Loaded, LoadError> {
+        let unreadable = |e: &dyn std::fmt::Display| LoadError::Unreadable(crate::tr!(
             "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside.",
-            path = self.data_path().display(), reason = e);
-        let text = match fs::read_to_string(self.data_path()) {
+            path = self.data_path().display(), reason = e));
+        // Antivirus or a sync program may hold the file for a moment as the computer starts: asked again first.
+        let held = |r: &io::Result<String>| matches!(r, Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData));
+        let mut read = fs::read_to_string(self.data_path());
+        for _ in 0..5 {
+            if !held(&read) { break }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            read = fs::read_to_string(self.data_path());
+        }
+        let text = match read {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded { data: Data::default(), read_only: false }),
-            Err(e) => return Err(crate::tr!("Cannot read {path}: {reason}", path = self.data_path().display(), reason = e)),
+            // Not text at all: the file is damaged.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(unreadable(&e)),
+            Err(e) => return Err(LoadError::Other(crate::tr!("Cannot read {path}: {reason}", path = self.data_path().display(), reason = e))),
         };
         let found = migrate::read_format(&text).map_err(|e| unreadable(&e))?;
         let step = migrate::step(found, SUPPORTED_FORMAT);
@@ -88,12 +116,16 @@ impl Store {
             Err(e) => return Err(unreadable(&e)),
         };
         let read_only = step == migrate::Step::Newer;
+        let mut changed = false;
         if step == migrate::Step::Migrate {
             data.format = found;
-            self.upgrade_format(&mut data, true)?;
-            self.save(&data).map_err(|e| crate::tr!("Could not save: {reason}", reason = e))?;
+            self.upgrade_format(&mut data, true).map_err(LoadError::Other)?;
+            changed = true;
         }
-        if data.after_load() && !read_only { self.save(&data).map_err(|e| crate::tr!("Could not save: {reason}", reason = e))?; }
+        changed |= data.after_load();
+        if changed && !read_only && let Err(e) = self.save(&data) {
+            eprintln!("Could not save the data after loading it ({e}); the next save writes it.");
+        }
         Ok(Loaded { data, read_only })
     }
 
@@ -128,7 +160,10 @@ impl Store {
     }
 
     /// Writes bytes from `encode` to `data.json`, safely (a temp file, flushed to the disk, then renamed).
-    pub fn write_data(&self, bytes: &[u8]) -> io::Result<()> { write_atomic(&self.data_path(), bytes) }
+    /// A rename refused for a moment (antivirus, the indexer or OneDrive holding `data.json`) is tried again.
+    pub fn write_data(&self, bytes: &[u8]) -> io::Result<()> {
+        write_atomic_renaming(&self.data_path(), |file| file.write_all(bytes), rename_retrying)
+    }
 
     /// Move a finished temp file into the asset store under its hash.
     pub fn publish(&self, tmp: &Path, sha: &str, ext: &str) -> io::Result<AssetId> {
@@ -205,7 +240,7 @@ impl Store {
         write_synced(&partial.join("manifest.json"), &serde_json::to_vec_pretty(&Manifest { created: created.clone(), assets, missing }).map_err(io::Error::other)?)?;
         write_synced(&partial.join("COMPLETE"), b"ok")?;
         fs::rename(&partial, &dir)?;
-        self.prune_backups()?;
+        self.prune_backups(Some(&name))?;
         Ok(name)
     }
 
@@ -277,8 +312,9 @@ impl Store {
             let dst = self.asset_path(a);
             if dst.is_file() { continue; }
             let src = store.join(a);
-            // A file that was already gone when the backup was made stays gone; the rest comes back.
-            if manifest.missing.contains(a) && !src.is_file() { continue; }
+            // A file that was already gone when the backup was made stays gone; so does one the backup never listed
+            // (an older backup made before walk-in music counted as used). The rest comes back.
+            if (manifest.missing.contains(a) || !manifest.assets.contains(a)) && !src.is_file() { continue; }
             copy_atomic(&src, &dst).map_err(|e| format!("Could not restore backup asset {a}: {e}"))?;
         }
         // Keep the data we are replacing, just in case.
@@ -290,9 +326,11 @@ impl Store {
         Ok(data)
     }
 
-    fn prune_backups(&self) -> io::Result<()> {
+    /// `just_made` is never removed, whatever the computer's clock says: a backup reported as made is on the disk.
+    fn prune_backups(&self, just_made: Option<&str>) -> io::Result<()> {
         let all = self.backups();
-        let kept = kept_backups(&all, now_secs());
+        let mut kept = kept_backups(&all, now_secs());
+        kept.extend(just_made.map(str::to_string));
         for old in all.iter().filter(|b| !kept.contains(&b.name)) {
             let _ = fs::remove_dir_all(self.root.join("backups").join(&old.name));
         }
@@ -348,6 +386,9 @@ fn backup_secs(name: &str) -> Option<i64> {
 /// the newest `KEEP_NEWEST`, every one from the last two days (at most `KEEP_RECENT`), the newest of each day for
 /// two weeks and the newest of each week for eight weeks. A name whose time cannot be read is kept.
 fn kept_backups(all: &[BackupInfo], now: i64) -> std::collections::BTreeSet<String> {
+    // A clock set years back (a dead clock battery) would make every backup "made in the future": ages count from
+    // the newest backup then, so they are never negative and the thinning still makes sense.
+    let now = all.iter().filter_map(|b| backup_secs(&b.name)).fold(now, i64::max);
     let mut labels = std::collections::BTreeSet::new();
     let mut kept = std::collections::BTreeSet::new();
     let (mut days, mut weeks) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
@@ -394,13 +435,34 @@ fn copy_atomic(source: &Path, destination: &Path) -> io::Result<()> {
 }
 
 fn write_atomic_with(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    write_atomic_renaming(path, write, |from, to| fs::rename(from, to))
+}
+
+fn write_atomic_renaming(path: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     let tmp = path.with_file_name(format!(".rp-{}.tmp", uuid::Uuid::new_v4()));
     let mut file = fs::File::create_new(&tmp)?;
     let written = write(&mut file).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| fs::rename(&tmp, path));
+    let result = written.and_then(|()| rename(&tmp, path));
     if result.is_err() { let _ = fs::remove_file(&tmp); }
     result
+}
+
+/// Antivirus, the indexer or OneDrive may hold the file for a moment (as `recovery::state` knows for its own file).
+fn locked(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(32))
+}
+
+/// The rename tried up to ten more times, 30 ms apart, while the file is held. Only the rename: the file is written
+/// and flushed once, and the wait stays short because an edit on the operator window may be waiting on it.
+fn rename_retrying(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..10 {
+        match fs::rename(from, to) {
+            Err(e) if locked(&e) => std::thread::sleep(std::time::Duration::from_millis(30)),
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
 }
 
 fn now_secs() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
@@ -483,6 +545,19 @@ mod tests {
 
         assert!(store.restore(&name).unwrap_err().contains("Invalid backup asset name"));
         assert_eq!(store.load().unwrap().settings.logo, None);
+    }
+
+    /// B2: an older backup whose walk-in music names a file the backup never saved still restores.
+    #[test]
+    fn restore_skips_a_file_an_older_backup_never_listed() {
+        let store = Store::open(test_dir()).unwrap();
+        let mut data = Data::default();
+        store.save(&data).unwrap();
+        let name = store.backup(&data).unwrap();
+        data.automation.music.tracks.push(crate::automation::music::Track { id: uuid::Uuid::new_v4(), asset: "song.mp3".into(), title: "Song".into(), duration: None });
+        fs::write(store.root.join("backups").join(&name).join("data.json"), serde_json::to_vec(&data).unwrap()).unwrap();
+        let restored = store.restore(&name).unwrap();
+        assert_eq!(restored.automation.music.tracks.len(), 1);
     }
 
     #[test]
@@ -706,12 +781,28 @@ mod tests {
             fs::write(dir.join("manifest.json"), br#"{"created":"x","assets":[]}"#).unwrap();
             fs::write(dir.join("COMPLETE"), b"ok").unwrap();
         }
-        store.prune_backups().unwrap();
+        store.prune_backups(None).unwrap();
         let names: Vec<String> = store.backups().into_iter().map(|b| b.name).collect();
         assert!(names.contains(&first), "{names:?}");
         assert_eq!(names.len(), KEEP_RECENT + 1);
         assert_eq!(backup_label("backup-2026-11-06_101530"), None);
         assert_eq!(backup_label(&first), Some("before-update"));
+    }
+
+    /// B75: with the clock years behind, every other backup looks newer than the one just made.
+    #[test]
+    fn the_backup_just_made_survives_a_wrong_clock() {
+        let store = Store::open(test_dir()).unwrap();
+        let data = Data::default();
+        for i in 0..KEEP_RECENT + 2 {
+            let dir = store.root.join("backups").join(format!("backup-2099-01-01_0000{i:02}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("data.json"), serde_json::to_vec(&data).unwrap()).unwrap();
+            fs::write(dir.join("manifest.json"), br#"{"created":"x","assets":[]}"#).unwrap();
+            fs::write(dir.join("COMPLETE"), b"ok").unwrap();
+        }
+        let made = store.backup(&data).unwrap();
+        assert!(store.backups().iter().any(|b| b.name == made), "the backup just made is still there");
     }
 
     #[test]
@@ -738,6 +829,20 @@ mod tests {
         assert!(store.load_full().unwrap_err().contains("could not be read"));
         let store = with_data(r#"{"format":1,"services":7}"#);
         assert!(store.load_full().unwrap_err().contains("could not be read"), "an older file that does not parse");
+    }
+
+    /// B35: only a file whose content is damaged is a reason to offer a backup.
+    #[test]
+    fn only_damaged_content_is_unreadable() {
+        let store = with_data("{\"format\":2,");
+        assert!(matches!(store.load_checked(), Err(LoadError::Unreadable(_))));
+        let store = Store::open(test_dir()).unwrap();
+        fs::write(store.data_path(), [0xff, 0xfe, 0x00, 0x7b]).unwrap();
+        assert!(matches!(store.load_checked(), Err(LoadError::Unreadable(_))), "not text at all");
+        // Something that cannot be read as a file (here a folder in its place) is not damaged data.
+        let store = Store::open(test_dir()).unwrap();
+        fs::create_dir_all(store.data_path()).unwrap();
+        assert!(matches!(store.load_checked(), Err(LoadError::Other(_))));
     }
 
     #[test]

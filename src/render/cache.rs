@@ -1,6 +1,7 @@
 //! Renders slides on one worker thread and keeps recent results, so going back to a slide or
 //! redrawing a thumbnail costs nothing and the UI thread never waits on text rendering.
 use super::{Fonts, Premul, Rendered, TextSlide, render_text};
+use super::design::PremulPicture;
 use crate::model::{PassageSlide, Theme};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU64, Ordering}};
@@ -52,22 +53,23 @@ const PICTURES_KEPT: usize = 48 * 1024 * 1024;
 
 /// A picture on a designed slide, decoded. Every slide of an item, and every click step of a slide, is drawn with
 /// the same pictures, so the last few are kept by their file, size and time instead of being read from the disk
-/// and decoded for each one.
-fn design_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
+/// and decoded for each one. They are kept premultiplied and shared, so a slide that uses one copies nothing.
+fn design_picture(path: &std::path::Path) -> Option<PremulPicture> {
     type Key = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
-    static KEPT: std::sync::Mutex<VecDeque<(Key, std::sync::Arc<image::RgbaImage>)>> = std::sync::Mutex::new(VecDeque::new());
+    static KEPT: std::sync::Mutex<VecDeque<(Key, PremulPicture)>> = std::sync::Mutex::new(VecDeque::new());
     let meta = std::fs::metadata(path).ok()?;
     let key: Key = (path.to_path_buf(), meta.len(), meta.modified().ok());
-    if let Some((_, hit)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) { return Some((**hit).clone()) }
-    let decoded = std::sync::Arc::new(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?.into_rgba8());
-    let size = |p: &image::RgbaImage| p.as_raw().len();
+    let hit = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone());
+    if hit.is_some() { return hit }
+    let decoded = PremulPicture::from_straight(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?.into_rgba8());
+    let size = |p: &PremulPicture| p.image().as_raw().len();
     if size(&decoded) <= PICTURES_KEPT {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         kept.retain(|(k, _)| *k != key);
         kept.push_back((key, decoded.clone()));
         while kept.iter().map(|(_, p)| size(p)).sum::<usize>() > PICTURES_KEPT { kept.pop_front(); }
     }
-    Some(std::sync::Arc::unwrap_or_clone(decoded))
+    Some(decoded)
 }
 
 /// Draws whatever `key` asks for.
@@ -75,7 +77,7 @@ pub fn draw_key(fonts: &mut Fonts, key: &RenderKey) -> Rendered {
     if let Some(dk) = &key.design {
         let d: crate::design::Design = serde_json::from_str(&dk.json).unwrap_or_default();
         let mut picture = |a: &str| design_picture(&dk.assets.join(a));
-        return super::design::render_design(fonts, &d, &key.theme.font, key.canvas, &mut picture);
+        return super::design::render_design_premul(fonts, &d, &key.theme.font, key.canvas, &mut picture);
     }
     let slide = TextSlide {
         text: &key.text, footer: key.footer.as_deref(), reference: key.reference.as_deref(), scripture: key.scripture,
@@ -258,6 +260,18 @@ mod tests {
         let a = r.render(k.clone()).await;
         let b = r.render(k).await;
         assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    /// A kept picture is handed out shared (no copy per slide) and premultiplied once, on the first read and after.
+    #[test]
+    fn a_kept_picture_is_shared_and_premultiplied_once() {
+        let path = std::env::temp_dir().join(format!("rp-design-picture-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 128])).save(&path).unwrap();
+        let first = design_picture(&path).unwrap();
+        let again = design_picture(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(PremulPicture::same(&first, &again), "the second read is the kept picture, not a copy");
+        for p in [&first, &again] { assert_eq!(p.image().get_pixel(1, 1).0, [128, 0, 0, 128]) }
     }
 
     #[tokio::test]

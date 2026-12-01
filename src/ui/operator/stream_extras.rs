@@ -71,13 +71,19 @@ impl Operator {
     }
 
     /// The stream stopped: captions stop, their file is said (when anything was written), the light goes.
+    /// Stopping waits for the captions' threads, which may be in the middle of loading the speech model or of a
+    /// pass of it (seconds on a slow PC), so it is waited for off the window's thread: every window, the
+    /// projector's too, keeps drawing. The file is looked at after that, once its last lines are written.
     pub(crate) fn stop_captions(&self, say: bool) {
         let live = LIVE.with(|l| std::mem::take(&mut *l.borrow_mut()));
         let Live { captions: Some(mut c), captions_file, .. } = live else { return };
-        c.stop();
-        if say && let Some(f) = captions_file && std::fs::read_to_string(&f).is_ok_and(|t| t.contains(" --> ")) {
-            self.toast(captions::tr::saved(&f.display().to_string()), false);
-        }
+        let me = self.me.clone();
+        self.ops().blocking(move || {
+            c.stop();
+            captions_file.filter(|f| say && std::fs::read_to_string(f).is_ok_and(|t| t.contains(" --> ")))
+        }, move |saved| {
+            if let (Some(Some(f)), Some(op)) = (saved, me.upgrade()) { op.toast(captions::tr::saved(&f.display().to_string()), false) }
+        });
     }
 
     /// The health light and status list, once a second while live.

@@ -17,6 +17,8 @@ const FOOT_GAP: f32 = 8.0;
 /// Line height of the reference/footer line, relative to its font size.
 const FOOT_LINE: f32 = 1.25;
 pub(super) const MIN_PX: f32 = 26.0;
+/// Largest text size, like the Settings range for theme sizes (24–200).
+const MAX_PX: f32 = 200.0;
 /// Largest canvas side drawn. Bigger (or zero) sizes are clamped so a bad size can never crash rendering.
 pub const MAX_CANVAS: u32 = 8192;
 
@@ -185,7 +187,10 @@ pub struct TextLayout {
 
 /// Font sizes to try, largest first: −4 px above 60 px, then −2 px, ending at 26 px.
 pub fn fit_steps(max: f32) -> impl Iterator<Item = f32> {
-    let mut next = Some(max.max(MIN_PX));
+    // Never start above `MAX_PX` (or at a non-number): at a huge size `cur - 4.0 == cur` in f32 and the steps would
+    // never end, stalling the slide renderer for the rest of the service.
+    let start = if max.is_finite() { max.clamp(MIN_PX, MAX_PX) } else { MIN_PX };
+    let mut next = Some(start);
     std::iter::from_fn(move || {
         let cur = next?;
         let step = if cur > 60.0 { 4.0 } else { 2.0 };
@@ -327,8 +332,9 @@ fn bulleted(text: &str) -> String {
     text.lines().map(|l| if l.trim().is_empty() { l.to_string() } else { format!("•  {}", l.trim_start_matches(['•', '-', '*', ' '])) }).collect::<Vec<_>>().join("\n")
 }
 
-/// A theme size, or the web's default when it is 0 (`t.size || 84`).
-fn or_default(size: u32, default: u32) -> f32 { (if size == 0 { default } else { size }) as f32 }
+/// A theme size, or the web's default when it is 0 (`t.size || 84`), kept within the Settings range (24–200): a
+/// theme from a service file or a hand-edited data.json is not clamped on the way in.
+fn or_default(size: u32, default: u32) -> f32 { (if size == 0 { default } else { size }).clamp(24, 200) as f32 }
 
 /// `text` in `b` on one line: cut at a character with "…" after it when it is wider than the buffer.
 fn set_one_line(sys: &mut FontSystem, b: &mut Buffer, text: &str, attrs: &Attrs, align: Align) {
@@ -425,6 +431,26 @@ mod tests {
         assert_eq!(&s[..7], &[84., 80., 76., 72., 68., 64., 60.]);
         assert_eq!(s[7], 58.);
         assert_eq!(*s.last().unwrap(), 26.);
+    }
+
+    /// A huge or non-number start used to step for ever (`cur - 4.0 == cur` in f32 near 4e9).
+    #[test]
+    fn fit_steps_end_for_any_start() {
+        for max in [4.0e9, f32::MAX, f32::INFINITY, f32::NAN] {
+            let s: Vec<f32> = fit_steps(max).take(1000).collect();
+            assert!(s.len() < 1000, "{max}: {} steps", s.len());
+            assert!(s[0] <= 200.0, "{max}: starts at {}", s[0]);
+            assert_eq!(*s.last().unwrap(), 26., "{max}");
+        }
+    }
+
+    /// A theme from a service file or hand-edited data.json is not clamped on the way in; layout must still return.
+    #[test]
+    fn out_of_range_theme_sizes_are_kept_to_200() {
+        let t = Theme { font: BUNDLED_FAMILY.into(), size: u32::MAX, scripture_size: u32::MAX, ..Theme::default() };
+        assert_eq!(layout(&mut Fonts::bundled_only(), &slide("Hi"), &t, (1920, 1080)).font_px, 200.0);
+        let s = TextSlide { text: "For God so loved", footer: None, reference: None, scripture: true, size: 0, passage: &[], parallel: None };
+        assert!(layout(&mut Fonts::bundled_only(), &s, &t, (1920, 1080)).font_px <= 200.0);
     }
 
     #[test]

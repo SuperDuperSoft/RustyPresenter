@@ -72,6 +72,12 @@ export component PairPage inherits Rectangle {
             spacing: Theme.gap;
             Text { text: @tr("Remote"); font-size: Theme.title; font-weight: 700; color: Theme.text; }
             Words { text: S.computer; color: Theme.accent; font-weight: 600; }
+            // A device on the Wi-Fi can pretend to be the computer: the address must be the computer's own.
+            if !S.has-secret: Words {
+                text: @tr("Check that this address matches the one the computer shows under Pair a phone or tablet.");
+                color: Theme.muted;
+                font-size: Theme.small;
+            }
             if !S.has-secret: Words {
                 text: @tr("On the presentation computer, click Phone, then Pair a phone or tablet, and type the 6-digit code here.");
             }

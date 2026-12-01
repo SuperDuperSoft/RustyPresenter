@@ -23,7 +23,9 @@ impl KeepAwake {
         KeepAwake { inner }
     }
 
-    /// Whether the system accepted the request.
+    /// Whether the system accepted the request. On macOS and Linux the request is made in the
+    /// background (so opening a screen never waits for it): there this says it was made, and a
+    /// refusal is only logged.
     pub fn is_active(&self) -> bool { self.inner.is_some() }
 }
 
@@ -127,20 +129,49 @@ fn either<A, B>(a: Result<A, String>, b: Result<B, String>) -> Result<(Option<A>
     }
 }
 
-/// macOS and Linux: a helper process holds the request while it runs. On Linux a D-Bus screen
-/// saver request is held next to it.
+/// macOS and Linux: asking takes time (150 ms for a helper to prove it started, up to a second
+/// for a slow session bus), and the guard is taken and dropped on the UI thread when a screen
+/// opens or closes. So a small thread of our own asks, holds the request until the guard drops,
+/// then lets it go; neither `start` nor `stop` waits for it. If the app ends first, the helpers
+/// end by themselves once our process is gone, and the desktop lifts the D-Bus request when
+/// the connection closes.
 #[cfg(unix)]
-struct Inner {
+struct Inner { stop: std::sync::mpsc::Sender<()> }
+
+#[cfg(unix)]
+impl Inner {
+    fn start(reason: &str) -> Result<Inner, String> {
+        let reason = reason.to_owned();
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new().name("keep-awake".into()).spawn(move || {
+            let held = match Held::start(&reason) {
+                Ok(held) => held,
+                Err(e) => { eprintln!("could not keep the screen awake: {e}"); return }
+            };
+            // A message or a dropped sender both mean the guard is gone (even if it went while we asked).
+            let _ = wait.recv();
+            held.stop();
+        }).map_err(|e| e.to_string())?;
+        Ok(Inner { stop })
+    }
+
+    fn stop(self) { let _ = self.stop.send(()); }
+}
+
+/// macOS and Linux: a helper process holds the request while it runs. On Linux a D-Bus screen
+/// saver request is held next to it. Made and let go on `Inner`'s thread.
+#[cfg(unix)]
+struct Held {
     child: Option<std::process::Child>,
     #[cfg(target_os = "linux")]
     screensaver: Option<screensaver::Hold>,
 }
 
 #[cfg(unix)]
-impl Inner {
+impl Held {
     #[cfg(target_os = "linux")]
-    fn start(reason: &str) -> Result<Inner, String> {
-        // Ask the bus and start the helper side by side, so the caller waits for the slower one only.
+    fn start(reason: &str) -> Result<Held, String> {
+        // Ask the bus and start the helper side by side, so we wait for the slower one only.
         let asking = screensaver::Hold::ask(reason);
         let helper = Self::start_helper(reason);
         let screensaver = match asking.and_then(screensaver::Asking::answer) {
@@ -150,12 +181,12 @@ impl Inner {
             Err(e) => Err(e.message),
         };
         let (child, screensaver) = either(helper, screensaver)?;
-        Ok(Inner { child, screensaver: screensaver.flatten() })
+        Ok(Held { child, screensaver: screensaver.flatten() })
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn start(reason: &str) -> Result<Inner, String> {
-        Ok(Inner { child: Some(Self::start_helper(reason)?) })
+    fn start(reason: &str) -> Result<Held, String> {
+        Ok(Held { child: Some(Self::start_helper(reason)?) })
     }
 
     fn start_helper(reason: &str) -> Result<std::process::Child, String> {
@@ -358,6 +389,17 @@ mod tests {
         let back = std::thread::spawn(move || { let a = guard.is_active(); drop(guard); a }).join().unwrap();
         assert_eq!(back, active);
         if HOLDS_HERE { assert!(back) }
+    }
+
+    /// The guard is taken on the UI thread when a screen opens: asking a helper (150 ms) or a
+    /// slow session bus (up to a second) must not freeze the operator window.
+    #[cfg(unix)]
+    #[test]
+    fn acquire_and_drop_do_not_wait_for_the_system() {
+        let t = std::time::Instant::now();
+        let guard = KeepAwake::acquire("quick");
+        drop(guard);
+        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
     }
 
     #[test]

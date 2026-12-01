@@ -53,11 +53,14 @@ pub fn timer_chips(view: &TimersView, in_room: &[Uuid], can_pause: impl Fn(Uuid)
 /// Draws the strip from the newest data, live view and timer readout.
 pub fn render(op: &Operator) {
     let g = op.ui.auto_strip_all();
-    let (overlays, macros) = {
+    // Only what a button shows is read from the macros, not each macro with its steps.
+    let (overlays, buttons) = {
         let st = op.state.borrow();
         let overlays = st.live.as_ref().map(|l| l.view().frame.overlays.clone()).unwrap_or_default();
-        let macros = st.snap.as_ref().map(|s| s.data.automation.macros.clone()).unwrap_or_default();
-        (overlays, macros)
+        let buttons: Vec<AutoMacroBtn> = st.snap.as_ref().map(|s| s.data.automation.macros.iter().take(MAX_MACROS)
+            .map(|m| AutoMacroBtn { id: m.id.to_string().into(), name: m.name.as_str().into(), color: macro_color(m.color) }).collect())
+            .unwrap_or_default();
+        (overlays, buttons)
     };
     let view = op.app().timers();
     g.set_message_on(slots::shown_message(&overlays).is_some());
@@ -65,11 +68,14 @@ pub fn render(op: &Operator) {
     // A countdown to a time can't be paused (spec §5.1), so its chip has no pause button while it runs.
     let to_time: Vec<Uuid> = op.app().automation.lock().unwrap().timers.iter().filter(|(_, r)| matches!(r.state, RunState::RunningTo { .. })).map(|(id, _)| *id).collect();
     let chips = timer_chips(&view, &in_room, |id| !to_time.contains(&id));
-    g.set_timers(ModelRc::new(VecModel::from(chips)));
-    let buttons: Vec<AutoMacroBtn> = macros.iter().take(MAX_MACROS)
-        .map(|m| AutoMacroBtn { id: m.id.to_string().into(), name: m.name.as_str().into(), color: macro_color(m.color) }).collect();
-    let rows: Vec<AutoMacroRow> = buttons.chunks(3).map(|c| AutoMacroRow { buttons: ModelRc::new(VecModel::from(c.to_vec())) }).collect();
-    g.set_macros(ModelRc::new(VecModel::from(rows)));
+    put_chips(&g, chips);
+    // The macro buttons are drawn again only when the macros changed: a new model drops every button, and this runs
+    // once a second while a timer or the music counts, which would eat a click whose press and release straddle it.
+    let shown: Vec<AutoMacroBtn> = g.get_macros().iter().flat_map(|r| r.buttons.iter().collect::<Vec<_>>()).collect();
+    if shown != buttons {
+        let rows: Vec<AutoMacroRow> = buttons.chunks(3).map(|c| AutoMacroRow { buttons: ModelRc::new(VecModel::from(c.to_vec())) }).collect();
+        g.set_macros(ModelRc::new(VecModel::from(rows)));
+    }
     music(op, view.music.as_ref());
     match &view.auto {
         Some(a) => {
@@ -78,6 +84,20 @@ pub fn render(op: &Operator) {
             g.set_auto_label(crate::tr!("Auto · {time}", time = crate::timers::text(i64::from(a.next_in_secs) * 1000)).into());
         }
         None => g.set_auto_shown(false),
+    }
+}
+
+/// Puts the timer chips in the strip's model row by row, never replacing a chip that is still there: a ticking
+/// readout only changes its text, so a press on its pause, reset or show button is not lost to the next tick.
+fn put_chips(g: &crate::ui::AutoStripAll<'_>, chips: Vec<AutoTimerChip>) {
+    let model = g.get_timers();
+    let Some(model) = model.as_any().downcast_ref::<VecModel<AutoTimerChip>>() else {
+        // The first draw: the model the strip keeps from now on.
+        return g.set_timers(ModelRc::new(VecModel::from(chips)));
+    };
+    while model.row_count() > chips.len() { model.remove(model.row_count() - 1); }
+    for (i, chip) in chips.into_iter().enumerate() {
+        if i >= model.row_count() { model.push(chip) } else if model.row_data(i).as_ref() != Some(&chip) { model.set_row_data(i, chip) }
     }
 }
 

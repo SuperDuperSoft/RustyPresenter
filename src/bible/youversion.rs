@@ -85,11 +85,11 @@ pub async fn fetch(client: &reqwest::Client, key: &str, translation: &str, book:
     Ok(out)
 }
 
-/// 403 here means a recognised key without that publisher's license, not a bad key.
+/// 403 here means a recognised key without that publisher's license, not a bad key; 412 an app that is gone.
 fn status_error(status: u16, bible: u32) -> FetchError {
     match status {
-        403 => FetchError::Other(crate::tr!("this YouVersion app isn't licensed for Bible {bible}; accept the publisher's licence at platform.youversion.com", bible = bible)),
-        412 => FetchError::Other(crate::tr!("the YouVersion app is archived or removed; check it at platform.youversion.com")),
+        403 => FetchError::NotLicensed(crate::tr!("this YouVersion app isn't licensed for Bible {bible}; accept the publisher's licence at platform.youversion.com", bible = bible)),
+        412 => FetchError::NotLicensed(crate::tr!("the YouVersion app is archived or removed; check it at platform.youversion.com")),
         s => FetchError::from_status(s),
     }
 }
@@ -286,7 +286,9 @@ mod tests {
 
     #[test]
     fn license_refusal_is_not_a_bad_key() {
-        assert!(matches!(status_error(403, 72), FetchError::Other(m) if m.contains("platform.youversion.com")));
+        assert!(matches!(status_error(403, 72), FetchError::NotLicensed(m) if m.contains("platform.youversion.com")));
+        assert!(matches!(status_error(412, 72), FetchError::NotLicensed(_)));
+        assert!(matches!(status_error(500, 72), FetchError::Other(_)), "a service hiccup is not a licence problem");
         assert_eq!(status_error(401, 72), FetchError::BadKey);
         assert_eq!(status_error(429, 72), FetchError::RateLimited);
     }

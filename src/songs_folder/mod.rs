@@ -115,6 +115,10 @@ pub struct Runner {
     folder: Option<Folder>,
     /// The messages of the last look (also handed to the window through `take_notes`).
     pub last_notes: Vec<(String, bool)>,
+    /// The data revision (`App::data_rev`) the folder was last fully written from. While it is the same and the
+    /// folder is quiet, the write pass is skipped: it would format and hash every song in the library every two
+    /// seconds only to find nothing to do. None = write at the next look.
+    written: Option<u64>,
 }
 
 impl Runner {
@@ -126,6 +130,7 @@ impl Runner {
         if !prefs.on || app.read_only() {
             // Off: the files stay where they are; nothing more is written.
             if let Some(mut f) = self.folder.take() { f.save_state() }
+            self.written = None;
             return self.publish(status, vec![]);
         }
         if self.folder.as_ref().is_none_or(|f| f.dir != dir) {
@@ -135,23 +140,31 @@ impl Runner {
                 return self.publish(status, vec![]);
             }
             self.folder = Some(Folder::open(dir, app.store.root.join("songs-folder.json")));
+            self.written = None;
         }
         let Some(folder) = self.folder.as_mut() else { return self.publish(status, vec![]) };
         if !folder.dir.is_dir() {
             status.problem = Some(tr!("The songs folder cannot be found. Is the drive connected?"));
+            // It may come back as another drive: look at everything again then.
+            self.written = None;
             return self.publish(status, vec![]);
         }
         let (changes, mut notes) = folder.scan(&songs, prefs.tidy);
         let mut ok = true;
-        if !changes.is_empty() {
+        let came_in = !changes.is_empty();
+        if came_in {
             match app.edit_untracked(|d| Ok(sync::apply(&mut d.songs, changes))) {
                 Ok(n) => notes.extend(n),
-                Err(e) => { ok = false; folder.forget_look(); status.problem = Some(e) }
+                Err(e) => { ok = false; folder.forget_look(); self.written = None; status.problem = Some(e) }
             }
         }
         if ok {
-            let songs = app.data().songs.clone();
-            folder.write(&songs);
+            // The songs and their revision read together, so an edit after this is seen at the next look.
+            let (songs, rev) = { let d = app.data(); (d.songs.clone(), app.data_rev()) };
+            if came_in || self.written != Some(rev) || !folder.quiet() {
+                let complete = folder.write(&songs);
+                self.written = complete.then_some(rev);
+            }
             folder.save_state();
         }
         status.songs = folder.count();
@@ -261,6 +274,39 @@ mod tests {
         app.data().settings.songs_folder.on = true;
         r.tick(&app);
         assert_eq!(files(&dir), ["Amazing Grace.chordpro", "Be Still My Soul.chordpro"]);
+    }
+
+    #[test]
+    fn an_unchanged_library_is_not_gone_through_again_but_edits_and_deleted_files_are() {
+        let app = test_app();
+        let dir = temp();
+        let id = Uuid::new_v4();
+        {
+            let mut d = app.data();
+            d.songs.push(Song { id, title: "Amazing Grace".into(), lyrics: "Verse 1\n[G]Amazing grace".into(), ..Default::default() });
+            d.settings.songs_folder = Prefs { on: true, folder: Some(dir.clone()), tidy: false };
+        }
+        let mut r = Runner::default();
+        r.tick(&app);
+        r.tick(&app);
+        let file = dir.join("Amazing Grace.chordpro");
+        assert!(file.is_file());
+        // What the folder knows now says the song needs writing, but the library did not change: a look that went
+        // through every song would write it and put this right, a quiet look leaves it.
+        let f = r.folder.as_mut().unwrap();
+        f.state.songs.get_mut(&id).unwrap().hash = "stale".into();
+        f.save_state();
+        r.tick(&app);
+        assert_eq!(r.folder.as_ref().unwrap().state.songs[&id].hash, "stale", "nothing changed, so the songs were not gone through");
+        // An edit in the app is written at the next look.
+        app.data().songs[0].lyrics = "Verse 1\n[G]Amazing grace!".into();
+        r.tick(&app);
+        assert_ne!(r.folder.as_ref().unwrap().state.songs[&id].hash, "stale");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("[G]Amazing grace!"));
+        // A file deleted by hand is written again once the folder has seen it gone, with the library unchanged.
+        std::fs::remove_file(&file).unwrap();
+        for _ in 0..3 { r.tick(&app); }
+        assert!(file.is_file(), "a deleted song file comes back: {:?}", files(&dir));
     }
 
     #[test]

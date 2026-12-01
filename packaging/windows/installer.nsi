@@ -1,8 +1,10 @@
 ; cargo-packager 0.11.8's NSIS template (src/package/nsis/installer.nsi, MIT/Apache-2.0),
-; with one change: a currentUser install goes to $LOCALAPPDATA\Programs\RustyPresenter,
+; with these changes: a currentUser install goes to $LOCALAPPDATA\Programs\RustyPresenter,
 ; the Windows per-user program folder. The stock $LOCALAPPDATA\RustyPresenter is the
 ; app's data folder (data.json, assets, backups), and program files must never share it.
-; Re-copy this file when bumping CARGO_PACKAGER_VERSION and keep that one line.
+; DELETE_DROPPED_FILES clears files an earlier version shipped and this one does not, and
+; the uninstaller closes the firewall opening for phones (both as in rustypresenter.nsi).
+; Re-copy this file when bumping CARGO_PACKAGER_VERSION and keep those changes.
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
   SetCompressor /SOLID lzma
@@ -474,10 +476,29 @@ SectionEnd
   app_check_done:
 !macroend
 
+; The template's lists name only this build's files, so a file an earlier version shipped and
+; this one does not would stay behind, and with it the folder after an uninstall. These are
+; such files: the "libmpv-" and "pdfium-" prefixes stage.sh gives the libraries' notices (their
+; names change with each archive); never a wildcard over the whole folder, which the user may
+; share with other programs. Add a name here whenever Packager.toml stops shipping it.
+!macro DELETE_DROPPED_FILES
+  Delete "$INSTDIR\licenses\libmpv-*"
+  Delete "$INSTDIR\licenses\pdfium-*"
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
   !insertmacro CheckIfAppIsRunning
+
+  ; An upgrade without uninstalling first: clear what the old version may have left that this
+  ; one does not ship (the File lines below put back the rest). Only over our own install
+  ; (its uninstaller and our licence list), never in a folder that merely shares the names.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    ${If} ${FileExists} "$INSTDIR\licenses\THIRD-PARTY-LICENSES.txt"
+      !insertmacro DELETE_DROPPED_FILES
+    ${EndIf}
+  ${EndIf}
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -583,6 +604,19 @@ FunctionEnd
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
+  ; Close the firewall opening for phones: the rules Settings, the app or Windows' own question
+  ; made for this program's path (src/platform/firewall.rs). With the program gone, it would let
+  ; in whatever is later put at that path. Windows asks an administrator; without that OK the
+  ; rules stay and the uninstall goes on. Not when silent, and not with /P, which is how the
+  ; installer removes the old version during an upgrade: the new one keeps the same path and rules.
+  IfSilent firewall_done 0
+  ClearErrors
+  ${GetOptions} $CMDLINE "/P" $R0
+  IfErrors 0 firewall_done
+    DetailPrint "Asking Windows to close the firewall opening for phones (it needs an administrator's OK)"
+    ExecShell "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name=all program="$INSTDIR\${MAINBINARYNAME}.exe" dir=in' SW_HIDE
+  firewall_done:
+
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -611,6 +645,9 @@ Section Uninstall
       DeleteRegKey SHCTX "Software\Classes\\{{protocol}}"
     !endif
   {{/each}}
+
+  ; Delete what earlier versions shipped and this one does not
+  !insertmacro DELETE_DROPPED_FILES
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"

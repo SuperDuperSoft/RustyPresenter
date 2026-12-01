@@ -240,10 +240,15 @@ impl Destination {
     pub fn shown(&self) -> String {
         let typed = self.service.own_server() && !self.url.trim().is_empty();
         let base = self.service.ingest().filter(|_| !typed).map(str::to_string).unwrap_or_else(|| {
-            // A custom address may carry its key itself (SRT's streamid, a query): only the server is shown.
+            // A custom address may carry its key itself (SRT's streamid, a query) or a user name and password
+            // (`rtmp://user:pass@host`): only the server is shown.
             let url = self.url.trim();
             let end = url.find(['?', '#']).unwrap_or(url.len());
-            url[..end].to_string()
+            let url = &url[..end];
+            match user_info(url) {
+                Some((start, at)) => format!("{}{}", &url[..start], &url[at + 1..]),
+                None => url.to_string(),
+            }
         });
         if self.key.trim().is_empty() { base } else { format!("{}/…", base.trim_end_matches('/')) }
     }
@@ -301,17 +306,39 @@ fn tee_part(a: &str, mix_only: bool) -> String {
     }
 }
 
+/// Where an address's user name and password (`rtmp://user:pass@host/…`) are: the byte where they start
+/// (after `://`) and the byte of the `@` after them. The last `@` before the path counts, as a password may
+/// hold one itself.
+fn user_info(a: &str) -> Option<(usize, usize)> {
+    let start = a.find("://")? + 3;
+    let rest = &a[start..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    rest[..end].rfind('@').map(|at| (start, start + at))
+}
+
 /// `line` (something FFmpeg said) with every stream key of `addresses` taken out: the last part of an address,
-/// and anything after a `?`. So a log or a notice never holds a key.
+/// anything after a `?`, and a user name and password before the server. So a log or a notice never holds a
+/// key.
 pub fn redact(line: &str, addresses: &[String]) -> String {
     let mut out = line.to_string();
     for a in addresses {
         let after_scheme = a.find("://").map_or(0, |i| i + 3);
         let mut secrets: Vec<&str> = vec![];
+        if let Some((start, at)) = user_info(a) {
+            // Taken out whole with the `://` and `@` around it, so even a short password goes, and nothing
+            // else in the line is touched; the password alone too, in case FFmpeg says it on its own.
+            let user = &a[start..at];
+            for u in [user.to_string(), tee_escape(user)] { out = out.replace(&format!("://{u}@"), "://…@") }
+            if let Some((_, pass)) = user.split_once(':') { secrets.push(pass) }
+        }
         if let Some(q) = a.find('?') { secrets.push(&a[q + 1..]) }
         let path = &a[after_scheme..a.find('?').unwrap_or(a.len())];
         if let Some(slash) = path.rfind('/') { secrets.push(&path[slash + 1..]) }
-        for s in secrets.into_iter().filter(|s| s.len() >= 4) { out = out.replace(s, "…") }
+        // Also as the `tee` output writes it (escaped), as FFmpeg says that address when it starts.
+        for s in secrets.into_iter().filter(|s| s.len() >= 4) {
+            out = out.replace(s, "…");
+            out = out.replace(&tee_escape(s), "…");
+        }
     }
     out
 }
@@ -495,6 +522,8 @@ mod tests {
         assert_eq!(c.shown(), "srt://h.example.org:9000");
         let k = dest(Service::Custom, "rtmp://stream.example.org/live", "SECRET-KEY");
         for s in [d.shown(), c.shown(), k.shown()] { assert!(!s.contains("SECRET"), "{s}") }
+        let u = dest(Service::Custom, "rtmp://user:SECRET@stream.example.org/live", "");
+        assert_eq!(u.shown(), "rtmp://stream.example.org/live");
         assert_eq!((d.title(), Destination { name: " Church YouTube ".into(), ..d.clone() }.title()), ("YouTube", "Church YouTube"));
     }
 
@@ -526,6 +555,11 @@ mod tests {
         assert!(!shown.contains("SECRET") && !shown.contains("PASS-9876"), "{shown}");
         assert!(shown.contains("rtmp://a.rtmp.youtube.com/live2/…") && shown.contains("srt://h.example.org:9000?…"), "{shown}");
         assert_eq!(redact("frame= 100 fps=30", &to), "frame= 100 fps=30");
+        // A custom server's user name and password go too, even a short one.
+        let to = ["rtmp://u:pw@h.example.org/live/KEY1234".to_string()];
+        let shown = redact("[tee @ 0x1] Slave 'rtmp://u:pw@h.example.org/live/KEY1234': error opening", &to);
+        assert!(!shown.contains("u:pw") && !shown.contains("KEY1234"), "{shown}");
+        assert!(shown.contains("rtmp://…@h.example.org/live/…"), "{shown}");
         assert_eq!(built_in_id(0), built_in_id(0));
         assert_ne!(built_in_id(0), built_in_id(3));
     }

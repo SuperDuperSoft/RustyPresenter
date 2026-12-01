@@ -50,12 +50,16 @@ start_build() {
   note "== sources (tag, commit)"
 }
 
-# clone <name> <url> <tag> [submodule paths...]
+# clone <name> <url> <tag> <commit> [submodule paths...]
+# A tag can be moved to other code, so the clone must be the commit pinned in pins.env; the submodules follow it.
 clone() {
-  local name="$1" url="$2" tag="$3"
-  shift 3
+  local name="$1" url="$2" tag="$3" want="$4" got
+  shift 4
+  [[ "$want" =~ ^[0-9a-f]{40}$ ]] || die "no commit pinned for $name in packaging/pins.env (found '$want')"
   rm -rf "${SRC:?}/$name"
   git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$url" "$SRC/$name"
+  got="$(git -C "$SRC/$name" rev-parse HEAD)"
+  [[ "$got" == "$want" ]] || die "$name $tag is commit $got, but packaging/pins.env expects $want (a moved tag, or a version bumped without its commit)"
   if (($#)); then
     git -C "$SRC/$name" submodule -q update --init --depth 1 -- "$@"
   fi
@@ -63,16 +67,16 @@ clone() {
 }
 
 fetch_sources() {
-  clone ffmpeg https://github.com/FFmpeg/FFmpeg.git "n$FFMPEG_VERSION"
-  clone mpv https://github.com/mpv-player/mpv.git "v$MPV_VERSION"
-  clone libplacebo https://code.videolan.org/videolan/libplacebo.git "v$LIBPLACEBO_VERSION" \
+  clone ffmpeg https://github.com/FFmpeg/FFmpeg.git "n$FFMPEG_VERSION" "$FFMPEG_COMMIT"
+  clone mpv https://github.com/mpv-player/mpv.git "v$MPV_VERSION" "$MPV_COMMIT"
+  clone libplacebo https://code.videolan.org/videolan/libplacebo.git "v$LIBPLACEBO_VERSION" "$LIBPLACEBO_COMMIT" \
     3rdparty/glad 3rdparty/jinja 3rdparty/markupsafe 3rdparty/fast_float
-  clone vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git "$VULKAN_HEADERS_VERSION"
-  clone dav1d https://code.videolan.org/videolan/dav1d.git "$DAV1D_VERSION"
-  clone freetype https://gitlab.freedesktop.org/freetype/freetype.git "VER-${FREETYPE_VERSION//./-}"
-  clone fribidi https://github.com/fribidi/fribidi.git "v$FRIBIDI_VERSION"
-  clone harfbuzz https://github.com/harfbuzz/harfbuzz.git "$HARFBUZZ_VERSION"
-  clone libass https://github.com/libass/libass.git "$LIBASS_VERSION"
+  clone vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git "$VULKAN_HEADERS_VERSION" "$VULKAN_HEADERS_COMMIT"
+  clone dav1d https://code.videolan.org/videolan/dav1d.git "$DAV1D_VERSION" "$DAV1D_COMMIT"
+  clone freetype https://gitlab.freedesktop.org/freetype/freetype.git "VER-${FREETYPE_VERSION//./-}" "$FREETYPE_COMMIT"
+  clone fribidi https://github.com/fribidi/fribidi.git "v$FRIBIDI_VERSION" "$FRIBIDI_COMMIT"
+  clone harfbuzz https://github.com/harfbuzz/harfbuzz.git "$HARFBUZZ_VERSION" "$HARFBUZZ_COMMIT"
+  clone libass https://github.com/libass/libass.git "$LIBASS_VERSION" "$LIBASS_COMMIT"
 
   # The one backport onto mpv v0.41.0, kept in the artifact and the sources tarball.
   local patch="$DIST/patches/mpv-$MPV_BACKPORT.patch"

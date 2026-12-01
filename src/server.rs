@@ -58,10 +58,13 @@ async fn draw_js() -> Response { asset_response(page!("draw.js"), "text/javascri
 
 async fn api(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, UrlPath(action): UrlPath<String>, body: Bytes) -> Response {
     if !local_ok(&app, &addr, &headers) || headers.get("x-rp").is_none() { return forbidden(); }
-    match app.do_action(&action, &body).await {
+    let mut reply = match app.do_action(&action, &body).await {
         Ok(v) => ok(v),
         Err(e) => (StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({ "error": e.message }))).into_response(),
-    }
+    };
+    // B69: marks the reply as this app's, so a second copy starting up knows it reached RustyPresenter.
+    reply.headers_mut().insert("x-rp-app", axum::http::HeaderValue::from_static("1"));
+    reply
 }
 
 
@@ -84,10 +87,12 @@ fn remote_guard(app: &Arc<App>) -> RemoteGuard {
 
 /// A stream of messages: `first`, then every update passed through `map` (None = skip, Err = end).
 /// `map` gets `None` when this client fell behind and needs a full snapshot instead of the missed updates.
-fn event_stream(app: Arc<App>, first: String, map: impl Fn(&App, Option<&Update>) -> Result<Option<String>, ()> + Send + 'static)
+fn event_stream(app: Arc<App>, first: impl FnOnce(&App) -> String, map: impl Fn(&App, Option<&Update>) -> Result<Option<String>, ()> + Send + 'static)
     -> impl Stream<Item = Result<Event, std::convert::Infallible>> {
     let guard = remote_guard(&app);
+    // Listening before the first view is read (B73): a slide change in between then still reaches the phone.
     let rx = app.subscribe();
+    let first = first(app.as_ref());
     let head = stream::once(async move { Ok(Event::default().data(first)) });
     let tail = stream::unfold((rx, app, guard, map, false), |(mut rx, app, guard, map, done)| async move {
         if done { return None; }
@@ -239,12 +244,12 @@ fn same_origin(headers: &HeaderMap) -> bool { crate::network::same_origin(header
 /// progress, and the end of the stream when this phone is unpaired. Each fresh view first checks that the phone
 /// is still on the list: the "unpaired" message itself can be among the updates a slow phone missed, and a
 /// sign-in that ran out is taken off the list without one.
-fn remote_map(phone: Uuid) -> impl Fn(&App, Option<&Update>) -> Result<Option<String>, ()> + Send + 'static {
+/// `sent_view` is the phone's view as last sent. Most updates (a video's position twice a second, a job, a screen
+/// connecting) change nothing the phone shows, and the view holds every slide of the service, so a repeat is not
+/// sent. `remote_events` puts the first view in it, so the first update after connecting doesn't send it again.
+fn remote_map(phone: Uuid, sent_view: SentView) -> impl Fn(&App, Option<&Update>) -> Result<Option<String>, ()> + Send + 'static {
     // The phone's strokes as last sent: points added to a stroke are not news to the phone that drew them.
     let sent = std::sync::Mutex::new(None::<Vec<u32>>);
-    // The phone's view as last sent. Most updates (a video's position twice a second, a job, a screen connecting)
-    // change nothing the phone shows, and the view holds every slide of the service, so a repeat is not sent.
-    let sent_view = std::sync::Mutex::new(None::<String>);
     move |app, u| match u {
         Some(Update::Revoked { phone: p }) if *p == phone => Err(()),
         // Import progress, and how far a video has played: nothing the phone shows.
@@ -270,10 +275,19 @@ fn remote_map(phone: Uuid) -> impl Fn(&App, Option<&Update>) -> Result<Option<St
     }
 }
 
+/// A phone's view as last sent on its stream.
+type SentView = Arc<std::sync::Mutex<Option<String>>>;
+
 async fn remote_events(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Some(phone) = phone_for(&app, &headers) else { return (StatusCode::UNAUTHORIZED, "pair first").into_response() };
-    let first = remote_view(&app, Some(phone));
-    let s = event_stream(app, first, remote_map(phone));
+    let sent_view = SentView::default();
+    let map = remote_map(phone, sent_view.clone());
+    let first = move |app: &App| {
+        let view = remote_view(app, Some(phone));
+        *sent_view.lock().unwrap() = Some(view.clone());
+        view
+    };
+    let s = event_stream(app, first, map);
     Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(10))).into_response()
 }
 
@@ -547,7 +561,7 @@ mod tests {
     fn revoking_a_phone_ends_only_that_phones_remote_stream() {
         let app = test_app();
         let (me, other) = (paired_phone(&app), Uuid::new_v4());
-        let map = remote_map(me);
+        let map = remote_map(me, Default::default());
         assert!(map(&app, Some(&Update::Revoked { phone: me })).is_err());
         assert!(matches!(map(&app, Some(&Update::Revoked { phone: other })), Ok(Some(_))));
         assert!(matches!(map(&app, Some(&Update::Job { id: other, percent: 1 })), Ok(None)));
@@ -559,12 +573,25 @@ mod tests {
     #[test]
     fn a_phone_gets_its_view_again_only_when_it_changed() {
         let app = test_app();
-        let map = remote_map(paired_phone(&app));
+        let map = remote_map(paired_phone(&app), Default::default());
         assert!(matches!(map(&app, Some(&Update::Data)), Ok(Some(_))), "the first view goes out");
         assert_eq!(map(&app, Some(&Update::Data)), Ok(None), "the same view is not sent twice");
         app.command(Envelope::new(Command::Logo));
         assert!(matches!(map(&app, Some(&Update::Data)), Ok(Some(_))), "a change goes out");
         assert_eq!(map(&app, None), Ok(None));
+    }
+
+    /// Q11: the view the stream opened with is not sent again by the first update after it.
+    #[test]
+    fn the_first_view_is_not_sent_twice() {
+        let app = test_app();
+        let phone = paired_phone(&app);
+        let sent_view = SentView::default();
+        *sent_view.lock().unwrap() = Some(remote_view(&app, Some(phone)));
+        let map = remote_map(phone, sent_view);
+        assert_eq!(map(&app, Some(&Update::Data)), Ok(None));
+        app.command(Envelope::new(Command::Logo));
+        assert!(matches!(map(&app, Some(&Update::Data)), Ok(Some(_))), "a change still goes out");
     }
 
     /// `GET`/`POST` on a real listener, as a phone or a local tool would. The status line's code.
@@ -752,10 +779,10 @@ msgstr[1] "{n} Folien"
         let app = test_app();
         let (gone, paired) = (Uuid::new_v4(), Uuid::new_v4());
         app.phones.lock().unwrap().push(Phone { id: paired, name: "iPad".into(), hash: hash_token("t"), last_seen: now_secs(), may_draw: true });
-        let map = remote_map(gone);
+        let map = remote_map(gone, Default::default());
         assert_eq!(map(&app, None), Err(()), "the lag case: it missed its own Revoked");
         assert_eq!(map(&app, Some(&Update::Data)), Err(()));
-        let map = remote_map(paired);
+        let map = remote_map(paired, Default::default());
         assert!(matches!(map(&app, None), Ok(Some(_))), "a paired phone gets its view");
         assert_eq!(map(&app, Some(&Update::Revoked { phone: paired })), Err(()));
     }
@@ -1163,7 +1190,7 @@ msgstr[1] "{n} Folien"
         use crate::live::drawing::{DrawCmd, Drawing, Pen};
         let (me, you) = (Uuid::new_v4(), Uuid::new_v4());
         let app = test_app();
-        let map = remote_map(me);
+        let map = remote_map(me, Default::default());
         let mut d = Drawing::default();
         let send = |d: &Drawing| map(&app, Some(&Update::Drawing(Arc::new(d.clone()))));
         d.apply(me, &DrawCmd::Start { stroke: 4, color: "#ffd60a".into(), width: 12.0, pen: Pen::Pen, points: vec![[0.1, 0.1]], ink: Default::default() }).unwrap();

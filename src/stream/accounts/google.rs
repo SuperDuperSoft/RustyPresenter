@@ -39,6 +39,9 @@ pub async fn sign_in(client: &reqwest::Client, ends: &Ends, ids: &Ids, open: imp
     Ok((refresh, name.to_string()))
 }
 
+/// How long one connection to the sign-in address may take to say what it wants.
+const HEAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Waits for the browser to come back with Google's answer: its code, or why there is none. Anything else (the
 /// browser asking for an icon, a stray visit) gets the page and is passed over.
 async fn answer(listener: &tokio::net::TcpListener, state: &str) -> Result<String, String> {
@@ -46,12 +49,17 @@ async fn answer(listener: &tokio::net::TcpListener, state: &str) -> Result<Strin
         let (mut s, _) = listener.accept().await.map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 8192];
         let mut n = 0;
-        while n < buf.len() {
-            let got = s.read(&mut buf[n..]).await.unwrap_or(0);
-            if got == 0 { break }
-            n += got;
-            if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { break }
-        }
+        let head = async {
+            while n < buf.len() {
+                let got = s.read(&mut buf[n..]).await.unwrap_or(0);
+                if got == 0 { break }
+                n += got;
+                if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { break }
+            }
+        };
+        // A connection that says nothing (the browser's spare one, another program) is given up on after a few
+        // seconds, so Google's real answer waiting behind it is still taken.
+        if tokio::time::timeout(HEAD_LIMIT, head).await.is_err() { continue }
         let head = String::from_utf8_lossy(&buf[..n]).into_owned();
         let page = format!("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{DONE_PAGE}", DONE_PAGE.len());
         let _ = s.write_all(page.as_bytes()).await;

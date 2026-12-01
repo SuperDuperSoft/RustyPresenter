@@ -510,3 +510,62 @@ fn a_service_takes_its_saved_themes_along() {
     fs::remove_file(from.asset_path(&photo)).unwrap();
     assert!(gather(&d, current(&d), &|id| from.asset_path(id).exists()).is_err());
 }
+
+/// S5: a service file from elsewhere can't turn a camera background into this computer's screen or a file.
+#[test]
+fn a_full_capture_address_from_another_computer_is_left_out() {
+    use crate::theme::SavedTheme;
+    let camera = |device: &str| Some(Background::Camera { device: device.into(), dim: 0 });
+    let mut svc = Service::new("Crafted");
+    let mut screen = item(ItemKind::Blank { label: String::new(), want: BlankKind::Any });
+    screen.background = camera("av://gdigrab:desktop");
+    let mut card = item(ItemKind::Blank { label: String::new(), want: BlankKind::Any });
+    card.background = camera("USB Capture HDMI");
+    let mut ours = item(ItemKind::Blank { label: String::new(), want: BlankKind::Any });
+    ours.background = camera("AV://dshow:video=Church cam");
+    svc.items = vec![screen, card, ours];
+    let theme = SavedTheme { id: Uuid::new_v4(), name: "Screen".into(), style: Theme::default(), background: camera("av://lavfi:movie=x.mp4") };
+    let c = Contents { format: FORMAT, service: svc, songs: vec![], media: vec![], decks: vec![], fonts: vec![], themes: vec![theme] };
+    let mut d = Data::default();
+    // This computer already uses the third address itself.
+    d.settings.background = Background::Camera { device: "AV://dshow:video=Church cam".into(), dim: 0 };
+    let opened = merge(&mut d, c);
+    let svc = d.services.iter().find(|s| s.id == opened.service).unwrap();
+    assert_eq!(svc.items[0].background, None, "the desktop never reaches the screen");
+    assert_eq!(svc.items[1].background, camera("USB Capture HDMI"), "a plain device name stays");
+    assert_eq!(svc.items[2].background, camera("AV://dshow:video=Church cam"), "one this computer uses stays");
+    assert_eq!(d.themes.last().unwrap().background, None);
+    assert!(!camera_ok("Capture screen 0", &Data::default()), "a Mac's screen");
+}
+
+/// S6/S23: designed slides and themes from a service file are made safe to draw as soon as it opens.
+#[test]
+fn designed_slides_and_themes_from_a_file_are_made_safe_at_once() {
+    use crate::design::{Design, MAX_OBJECTS, Obj, ObjKind, ObjShadow, PctRect};
+    use crate::theme::SavedTheme;
+    let mut object = Obj::new(ObjKind::Picture { asset: "p.png".into(), fit: Default::default() }, PctRect::new(0.0, 0.0, 50.0, 50.0));
+    object.look.shadow = Some(ObjShadow { blur: 1e6, ..Default::default() });
+    let slide = Design { objects: vec![object; MAX_OBJECTS + 40], ..Default::default() };
+    let mut svc = Service::new("Crafted");
+    svc.items = vec![item(ItemKind::Design { title: "Welcome".into(), slides: vec![slide] })];
+    let theme = SavedTheme { id: Uuid::new_v4(), name: "Huge".into(), style: Theme { size: 5000, ..Theme::default() }, background: None };
+    let c = Contents { format: FORMAT, service: svc, songs: vec![], media: vec![], decks: vec![], fonts: vec![], themes: vec![theme] };
+    let mut d = Data::default();
+    let opened = merge(&mut d, c);
+    let svc = d.services.iter().find(|s| s.id == opened.service).unwrap();
+    let ItemKind::Design { slides, .. } = &svc.items[0].kind else { panic!("a designed item") };
+    assert_eq!(slides[0].objects.len(), MAX_OBJECTS);
+    assert!(slides[0].objects.iter().all(|o| o.look.shadow.as_ref().is_some_and(|s| s.blur <= 200.0)));
+    assert_eq!(d.themes.last().unwrap().style.size, 200);
+}
+
+/// S13: an incoming theme's sizes are brought into range, but 0 ("use the default") stays 0.
+#[test]
+fn incoming_theme_sizes_are_clamped_but_zero_stays() {
+    let mut t = crate::theme::Theme { size: 0, scripture_size: 100_000, ..crate::theme::Theme::default() };
+    clamp_incoming(&mut t);
+    assert_eq!((t.size, t.scripture_size), (0, 200));
+    let mut t = crate::theme::Theme { size: 3, scripture_size: 0, ..crate::theme::Theme::default() };
+    clamp_incoming(&mut t);
+    assert_eq!((t.size, t.scripture_size), (24, 0));
+}

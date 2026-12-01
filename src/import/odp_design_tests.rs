@@ -429,3 +429,27 @@ fn mirrored_shapes_and_pictures_stay_mirrored() {
     assert!(matches!(o[0].kind, ObjKind::Shape { shape: Shape::Triangle }) && o[0].flip_v && !o[0].flip_h);
     assert!(matches!(o[1].kind, ObjKind::Picture { .. }) && o[1].flip_h && !o[1].flip_v);
 }
+
+/// A table declaring more columns and rows than a table holds is cut while it is read, so a crafted file cannot make
+/// a cell for millions of places, and every kept cell stays in its own column.
+#[test]
+fn a_huge_table_is_cut_while_reading() {
+    let max = crate::design::rich::TABLE_MAX;
+    let cols = "<table:table-column/>".repeat(100);
+    let rows: String = (0..100)
+        .map(|r| format!("<table:table-row>{}</table:table-row>", (0..100).map(|c| format!("<table:table-cell><text:p>{r}-{c}</text:p></table:table-cell>")).collect::<String>()))
+        .collect();
+    let d = one_page("", &format!(r#"<draw:frame draw:name="Big" svg:width="14cm" svg:height="7cm" svg:x="0cm" svg:y="0cm"><table:table>{cols}{rows}</table:table></draw:frame>"#));
+    let table = d.objects.iter().find_map(|o| match &o.kind { ObjKind::Table { table } => Some(table), _ => None }).expect("a table");
+    assert_eq!((table.cols.len(), table.rows.len(), table.cells.len()), (max, max, max * max));
+    assert_eq!(table.cells[max + 2].text, "1-2");
+}
+
+/// Pages past MAX_SLIDES are counted, not converted.
+#[test]
+fn pages_past_the_limit_are_counted_not_converted() {
+    let n = crate::design::MAX_SLIDES + 2;
+    let pages: String = (0..n).map(|i| format!(r#"<draw:page draw:name="p{i}" draw:style-name="dp1" draw:master-page-name="Default"/>"#)).collect();
+    let (out, _) = convert_all(odp_file(&content_xml("", &pages), &styles_xml("", ("28cm", "15.75cm")), &[]));
+    assert_eq!((out.designs.len(), out.left_out), (crate::design::MAX_SLIDES, 2));
+}

@@ -7,8 +7,9 @@ a Companion button, or a script. It is **off** until you turn it on in **Setting
 - **Password:** optional. When set, the first line must be `password <your password>`.
   Three wrong passwords close the connection, and each wrong one waits a second. After a wrong password, the
   device that sent it must wait a second before any of its connections may try again (`ERR too fast: wait a second
-  and try again`). The right password is never held up.
-- **Connections:** up to 8 at once. Lines are at most 1024 bytes.
+  and try again`). A password sent on two connections at once is checked one after the other, not refused.
+- **Connections:** up to 8 at once; when a ninth connects, the one that has been quiet longest is closed (one
+  that never gave the password first). Lines are at most 1024 bytes.
 
 ## How it works
 

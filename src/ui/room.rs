@@ -195,7 +195,7 @@ fn setters(i: usize) -> (SetSide, SetSide, SetOp, SetOp) {
 }
 
 /// Work for the UI thread, from the prepare, report and update threads.
-enum Msg { Made { token: u64, kind: Kind, made: Result<Made, String> }, Report(PlayerReport), Device(SoundOut), Event(RoomEvent), Drawing(Option<Px>), Fix(ScreenFix, TestPattern), Mask(Option<Px>) }
+enum Msg { Made { token: u64, kind: Kind, made: Result<Made, String> }, Report(PlayerReport), Device(SoundOut), Event(RoomEvent), Fix(ScreenFix, TestPattern), Mask(Option<Px>) }
 
 /// This window's screen fix and test pattern (N20), from the setup: the screen its window name stands for.
 fn fix_of(app: &App, role: &str) -> (ScreenFix, TestPattern) {
@@ -208,6 +208,9 @@ struct Shared {
     inbox: Mutex<VecDeque<Msg>>,
     /// Only the newest live view is applied.
     latest: Mutex<Option<LiveUpdate>>,
+    /// The newest phone drawing not yet shown (inner `None`: clear the ink). One slot, not the queue: each is a
+    /// screen-sized picture, and a busy UI thread would otherwise pile them up by the second.
+    drawing: Mutex<Option<Option<Px>>>,
     /// Instances on air, with their layer: their reports go straight to the live engine.
     started: Mutex<HashMap<u64, Kind>>,
     /// To the live engine, in order, off the UI thread (`App::room_event` waits for saves).
@@ -332,6 +335,8 @@ impl Inner {
         self.shared.queued.store(false, Ordering::Release);
         let latest = self.shared.latest.lock().unwrap().take();
         if let Some(u) = latest { self.arrived(u) }
+        let drawing = self.shared.drawing.lock().unwrap().take();
+        if let Some(px) = drawing { self.ui.set_drawing(px.map(Px::image).unwrap_or_default()) }
         loop {
             let m = self.shared.inbox.lock().unwrap().pop_front();
             match m {
@@ -339,7 +344,6 @@ impl Inner {
                 Some(Msg::Report(r)) => self.report(r),
                 Some(Msg::Device(d)) => self.sync_device(&d),
                 Some(Msg::Event(ev)) => self.shared.emit(ev),
-                Some(Msg::Drawing(px)) => self.ui.set_drawing(px.map(Px::image).unwrap_or_default()),
                 Some(Msg::Fix(fix, test)) => self.set_fix(fix, test),
                 Some(Msg::Mask(px)) => self.ui.set_mask(px.map(Px::image).unwrap_or_default()),
                 None => break,
@@ -574,6 +578,7 @@ impl Inner {
     fn apply(&self, prep: Prep, commit: Option<RoomEvent>) {
         let mut players = self.players.borrow_mut();
         let fade = prep.fade;
+        let fades_before = self.fader.started();
         for kind in &prep.plan.remove {
             self.hide(*kind, fade);
             if let Some(s) = slot(*kind) { self.retire(players[s].take()) }
@@ -598,7 +603,11 @@ impl Inner {
             }
             self.retire(old);
         }
-        if let Some(bg) = &players[BG] { bg.set_paused(false) }
+        // A background video hidden under a foreground video waits, so an old computer decodes one video, not two;
+        // it carries on when the video goes (this runs again then). A camera keeps running: a paused capture can
+        // come back with old, delayed frames.
+        let camera = prep.frame.background.as_ref().is_some_and(|b| matches!(b.v, crate::model::Background::Camera { .. }));
+        if let Some(bg) = &players[BG] { bg.set_paused(players[MEDIA].is_some() && !camera) }
         let drawn = players[MEDIA].clone().or_else(|| players[BG].clone());
         drop(players);
         self.surface.set_player(drawn);
@@ -608,8 +617,10 @@ impl Inner {
         self.sync_seek(prep.frame.seek);
         if let Some(c) = commit { self.shared.emit(c) }
         if let Some(f) = self.swap_probe.borrow().as_ref() { f() }
-        // Light mode judges how this crossfade draws; a change that fades nothing is not one.
-        if self.shared.role == "room" && self.fader.running() { super::light::fade_started(fade) }
+        // Light mode judges how this crossfade draws; a change that fades nothing is not one. It is judged over the
+        // time that really runs: a fade turned round by a quick next slide is much shorter than `fade`, and judged
+        // against the full time its few frames would look like a computer that cannot keep up.
+        if self.shared.role == "room" && self.fader.started() != fades_before { super::light::fade_started(self.fader.remaining()) }
     }
 
     /// Takes a player off air: silent at once, freed after the fade.
@@ -781,6 +792,7 @@ impl Inner {
         // reports sender, which would keep `forward` (and so `Shared`) alive for good.
         let inbox = { let mut q = self.shared.inbox.lock().unwrap(); self.shared.closed.store(true, Ordering::Release); std::mem::take(&mut *q) };
         drop(inbox);
+        *self.shared.drawing.lock().unwrap() = None;
         let prep = self.prep.borrow_mut().take();
         if let Some(p) = prep { self.dispose(p) }
         let deferred = self.deferred.borrow_mut().take();
@@ -836,7 +848,7 @@ impl Room {
         let weak = ui.as_weak();
         let wake = Box::new(move || { let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_pump()); });
         let (events, rx) = std::sync::mpsc::channel();
-        let shared = Arc::new(Shared { inbox: Mutex::default(), latest: Mutex::default(), started: Mutex::default(), events, queued: AtomicBool::new(false), closed: AtomicBool::new(false), wake, canvas: Mutex::new((1920, 1080)), role: role.clone(), mask: Mutex::default() });
+        let shared = Arc::new(Shared { inbox: Mutex::default(), latest: Mutex::default(), drawing: Mutex::default(), started: Mutex::default(), events, queued: AtomicBool::new(false), closed: AtomicBool::new(false), wake, canvas: Mutex::new((1920, 1080)), role: role.clone(), mask: Mutex::default() });
         let to_shared = shared.clone();
         let jobs = prepare::worker(work.clone(), move |m| to_shared.send(m)).map_err(|e| crate::tr!("Could not open the audience screen: {error}", error = e))?;
         let to_live = app.clone();
@@ -956,7 +968,9 @@ fn drawer(shared: Arc<Shared>) -> std::sync::mpsc::Sender<Arc<Drawing>> {
             let size = *shared.canvas.lock().unwrap();
             let px = canvas.render(&d, size).map(|p| Px::Premul(p.buffer()));
             if shared.closed.load(Ordering::Relaxed) { return }
-            shared.send(Msg::Drawing(px));
+            // Replaces a drawing the UI thread has not shown yet: only the newest is ever drawn.
+            *shared.drawing.lock().unwrap() = Some(px);
+            shared.wake();
         }
     });
     tx

@@ -19,6 +19,9 @@ use std::{cell::RefCell, rc::{Rc, Weak}};
 /// What one open Settings dialog holds between callbacks: the edited clone and the lists its buttons index into.
 pub struct Edit {
     pub(crate) settings: RefCell<Settings>,
+    /// The settings as they were when the window opened (or were last saved from it), untouched: Save sends only
+    /// what differs from these, so a setting saved meanwhile by another control is not put back.
+    pub(crate) opened: RefCell<Settings>,
     pub(crate) backups: RefCell<Vec<BackupInfo>>,
     pub(crate) look: settings_look::LookState,
     pub(crate) bible: settings_bible::BibleState,
@@ -82,6 +85,7 @@ fn open_at(op: &Rc<Operator>, tab: Option<SettingsTab>) {
     let tab = tab.or_else(|| SettingsTab::from_key(&remembered.page)).unwrap_or_default();
     let edit = Rc::new(Edit {
         settings: RefCell::new(snap.settings.clone()),
+        opened: RefCell::new(snap.settings.clone()),
         backups: RefCell::default(),
         look: settings_look::LookState::default(),
         bible: settings_bible::BibleState::default(),
@@ -120,6 +124,9 @@ fn open_at(op: &Rc<Operator>, tab: Option<SettingsTab>) {
     super::stream_more::load(op, &edit);
     super::settings_record::size_notes(op);
     settings_window::set_open(true);
+    // The language list is drawn only when its page shows (it reads every translation): `show_page` draws it
+    // when the page changes, and here when the window opens on the page it already had.
+    if tab == SettingsTab::Language && g.get_tab() == tab_index(tab) { settings_language::fill(op, &edit) }
     show_page(op, &edit, tab, "");
     settings_window::restore(op, &remembered);
     w.window().on_close_requested({
@@ -290,7 +297,8 @@ pub(crate) fn read_form(g: &SettingsDlg, s: &mut Settings) {
 }
 
 /// Draws the pages that show the core's state rather than the form: Bible, Video, Backups and Help. The web
-/// rebuilds them from the newest `S` on every tab switch and after their own actions.
+/// rebuilds them from the newest `S` on every tab switch and after their own actions. The Language page is drawn
+/// by `page_changed` only when it shows.
 pub(crate) fn fill_pages(op: &Rc<Operator>, edit: &Rc<Edit>, snap: &OperatorSnapshot) {
     let g = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
     settings_look::fill_backgrounds(op, edit, snap);
@@ -305,7 +313,6 @@ pub(crate) fn fill_pages(op: &Rc<Operator>, edit: &Rc<Edit>, snap: &OperatorSnap
     super::settings_keys::fill(op, edit);
     about::fill(op, snap);
     super::update::fill(op);
-    settings_language::fill(op, edit);
 }
 
 /// Redraws the state pages once the next read arrives (the web's `await refresh(); redraw()`).
@@ -483,6 +490,8 @@ fn page_changed(op: &Rc<Operator>, edit: &Rc<Edit>, tab: SettingsTab) {
     if super::settings_keys::capturing() { super::settings_keys::stop(op) }
     if let Some(s) = snap(op) { fill_pages(op, edit, &s) }
     if tab == SettingsTab::Look { settings_look::render_now(op, edit) }
+    // Only here: it reads the translation files and every built-in translation, too slow for every page.
+    if tab == SettingsTab::Language { settings_language::fill(op, edit) }
     if tab == SettingsTab::Bible { settings_bible::load_catalog(op, edit) }
 }
 
@@ -602,6 +611,10 @@ fn save_then(op: &Rc<Operator>, edit: &Rc<Edit>, close_after: bool, then: fn(&Rc
         Err(e) => { show_page(op, edit, SettingsTab::OtherGear, "tcp"); return super::network::show_error(op, &e) }
     };
     if let Some(latest) = snap(op) {
+        // Only what was changed in this window goes over the newest settings. Other controls save at once while
+        // the window is open (the Bible page's Also chips, Stage layouts, the Go Live helper, Your scenes…): their
+        // settings must not go back to how they were when the window opened.
+        if let Some(merged) = merge_changes(&edit.opened.borrow(), &s, &latest.settings) { s = merged }
         s.translation = latest.settings.translation.clone();
         s.screens = latest.settings.screens.clone();
         // Kept by Your scenes, which saves them itself, and by `network/save` below.
@@ -617,6 +630,7 @@ fn save_then(op: &Rc<Operator>, edit: &Rc<Edit>, close_after: bool, then: fn(&Rc
         match r {
             Ok(_) => {
                 crate::ui::operator::follow::listen(&op, input_changed);
+                *edit.opened.borrow_mut() = s.clone();
                 *edit.settings.borrow_mut() = s;
                 let done = move |op: &Rc<Operator>| {
                     if close_after { close(op) }
@@ -631,6 +645,36 @@ fn save_then(op: &Rc<Operator>, edit: &Rc<Edit>, close_after: bool, then: fn(&Rc
             Err(e) => op.toast(e, true),
         }
     });
+}
+
+/// `latest` with every value changed in the window (`mine` differs from `opened`) put over it; `None` if the
+/// settings cannot be turned into JSON and back (then the form is saved as it is, as before).
+fn merge_changes(opened: &Settings, mine: &Settings, latest: &Settings) -> Option<Settings> {
+    let (base, mine, theirs) = (serde_json::to_value(opened).ok()?, serde_json::to_value(mine).ok()?, serde_json::to_value(latest).ok()?);
+    serde_json::from_value(merge_value(&base, &mine, &theirs)).ok()
+}
+
+/// Three-way merge of JSON objects: a key the window changed takes the window's value (its parts merged again when
+/// all three are objects, so one changed field of `record` leaves the others the newest); a key it left alone keeps
+/// `theirs`. Lists and plain values are taken whole.
+fn merge_value(base: &serde_json::Value, mine: &serde_json::Value, theirs: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let (Value::Object(b), Value::Object(m), Value::Object(t)) = (base, mine, theirs) else {
+        return if mine == base { theirs.clone() } else { mine.clone() };
+    };
+    let mut out = t.clone();
+    for (k, mv) in m {
+        match (b.get(k), t.get(k)) {
+            (Some(bv), _) if bv == mv => {}
+            (Some(bv), Some(tv)) => { out.insert(k.clone(), merge_value(bv, mv, tv)); }
+            _ => { out.insert(k.clone(), mv.clone()); }
+        }
+    }
+    // Left out by the window (back to its default, which is not written) where it was there before.
+    for k in b.keys() {
+        if !m.contains_key(k) { out.remove(k); }
+    }
+    Value::Object(out)
 }
 
 /// Connects the top bar's Settings button.

@@ -32,10 +32,18 @@ pub fn check_program(exe: &std::path::Path, port: u16) -> Firewall { win::check(
 
 /// The command that lets phones in: the program's own rules go (a "keep out" rule Windows made when its question
 /// was cancelled wins over any "let in" rule), then it is let in on private and public networks, TCP and UDP.
-/// Run by `cmd /c` as an administrator.
-pub fn command(exe: &str) -> String {
-    let add = |protocol: &str| format!("netsh advfirewall firewall add rule name=\"{RULE}\" dir=in action=allow program=\"{exe}\" enable=yes profile=private,public protocol={protocol}");
-    format!("\"netsh advfirewall firewall delete rule name=all program=\"{exe}\" dir=in & {} & {}\"", add("TCP"), add("UDP"))
+/// Run by `cmd /c` as an administrator. `netsh` is its full path, so a netsh in the folder cmd starts in is never
+/// the one run as administrator. (cmd drops only the outermost quotes, so each quoted netsh path stays quoted.)
+pub fn command(netsh: &str, exe: &str) -> String {
+    let add = |protocol: &str| format!("\"{netsh}\" advfirewall firewall add rule name=\"{RULE}\" dir=in action=allow program=\"{exe}\" enable=yes profile=private,public protocol={protocol}");
+    format!("\"\"{netsh}\" advfirewall firewall delete rule name=all program=\"{exe}\" dir=in & {} & {}\"", add("TCP"), add("UDP"))
+}
+
+/// Windows' own System32 folder. What runs as administrator is started from here by full path: a bare `cmd.exe`
+/// would be looked for in the app's working folder first, where anyone who can write there could plant one.
+#[cfg(windows)]
+fn system32() -> std::path::PathBuf {
+    std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into()).join("System32")
 }
 
 /// Lets phones in through Windows Firewall: Windows asks for an administrator's OK. Waits for it (up to a minute).
@@ -44,7 +52,9 @@ pub fn let_phones_in() -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        win::run_as_admin("cmd.exe", &format!("/c {}", command(&exe.to_string_lossy())))
+        let system32 = system32();
+        let params = format!("/c {}", command(&system32.join("netsh.exe").to_string_lossy(), &exe.to_string_lossy()));
+        win::run_as_admin(&system32.join("cmd.exe").to_string_lossy(), &params, &system32.to_string_lossy())
     }
     #[cfg(not(windows))]
     { Err(String::new()) }
@@ -78,16 +88,16 @@ mod win {
         }
     }
 
-    /// Runs `file params` as an administrator, hidden, and waits for it (up to a minute).
-    pub fn run_as_admin(file: &str, params: &str) -> Result<(), String> {
+    /// Runs `file params` as an administrator in folder `dir`, hidden, and waits for it (up to a minute).
+    pub fn run_as_admin(file: &str, params: &str, dir: &str) -> Result<(), String> {
         use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError}, System::Threading::{GetExitCodeProcess, WaitForSingleObject},
             UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW}};
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (verb, file, params) = (wide("runas"), wide(file), wide(params));
+        let (verb, file, params, dir) = (wide("runas"), wide(file), wide(params), wide(dir));
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-            lpVerb: verb.as_ptr(), lpFile: file.as_ptr(), lpParameters: params.as_ptr(),
+            lpVerb: verb.as_ptr(), lpFile: file.as_ptr(), lpParameters: params.as_ptr(), lpDirectory: dir.as_ptr(),
             nShow: 0,
             ..Default::default()
         };
@@ -119,8 +129,11 @@ mod tests {
 
     #[test]
     fn the_command_removes_the_programs_rules_and_lets_it_in_everywhere_but_work_networks() {
-        let c = command(r"C:\Users\Church\AppData\Local\Programs\RustyPresenter\rustypresenter.exe");
-        assert!(c.starts_with("\"netsh advfirewall firewall delete rule name=all program=\"C:\\Users\\Church") && c.ends_with("protocol=UDP\""), "{c}");
+        let c = command(r"C:\Windows\System32\netsh.exe", r"C:\Users\Church\AppData\Local\Programs\RustyPresenter\rustypresenter.exe");
+        assert!(c.starts_with("\"\"C:\\Windows\\System32\\netsh.exe\" advfirewall firewall delete rule name=all program=\"C:\\Users\\Church") && c.ends_with("protocol=UDP\""), "{c}");
+        // netsh is always run by its full path, never looked up in the folder cmd starts in.
+        assert_eq!(c.matches("\"C:\\Windows\\System32\\netsh.exe\" advfirewall").count(), 3);
+        assert_eq!(c.matches("netsh").count(), 3);
         assert_eq!(c.matches("add rule name=\"RustyPresenter\" dir=in action=allow").count(), 2);
         assert!(c.contains("profile=private,public protocol=TCP"));
     }

@@ -5,6 +5,14 @@
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plurals { pub count: usize, rule: Expr }
 
+/// The most forms any language has (Arabic has 6). A file asking for more is refused: the count sizes lists and
+/// loops, so a huge one from a bad file would run the computer out of memory.
+const MAX_FORMS: usize = 6;
+/// The longest rule we read. Real rules are under 200 characters; a longer one could nest deep enough to crash.
+const MAX_RULE_LEN: usize = 512;
+/// How deep brackets, `?:` and `!` may nest. Real rules nest under 10.
+const MAX_DEPTH: usize = 64;
+
 impl Default for Plurals {
     fn default() -> Self { Self { count: 2, rule: Rule::parse("n != 1").expect("English rule").0 } }
 }
@@ -23,7 +31,7 @@ impl Plurals {
             }
         }
         let count = count.ok_or("no nplurals")?;
-        if count == 0 { return Err("nplurals is 0".into()) }
+        if count == 0 || count > MAX_FORMS { return Err(format!("nplurals must be 1 to {MAX_FORMS}, not {count}")) }
         Ok(Plurals { count, rule: rule.ok_or("no plural rule")?.0 })
     }
 
@@ -40,8 +48,10 @@ pub struct Rule(Expr);
 
 impl Rule {
     pub fn parse(src: &str) -> Result<Rule, String> {
+        // A long or deeply nested rule could overflow the stack while parsing or evaluating it, which closes the app.
+        if src.len() > MAX_RULE_LEN { return Err("plural rule is too long".into()) }
         let toks = lex(src)?;
-        let mut p = Parser { toks, at: 0 };
+        let mut p = Parser { toks, at: 0, depth: 0 };
         let e = p.ternary()?;
         if p.at != p.toks.len() { return Err(format!("unexpected {:?} in plural rule", p.toks[p.at])) }
         Ok(Rule(e))
@@ -105,7 +115,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
     Ok(out)
 }
 
-struct Parser { toks: Vec<Tok>, at: usize }
+struct Parser { toks: Vec<Tok>, at: usize, depth: usize }
 
 /// Binary operators from loosest to tightest.
 const LEVELS: &[&[(&str, Op)]] = &[
@@ -120,7 +130,18 @@ const LEVELS: &[&[(&str, Op)]] = &[
 impl Parser {
     fn peek(&self) -> Option<&Tok> { self.toks.get(self.at) }
 
-    fn ternary(&mut self) -> Result<Expr, String> {
+    /// Counts one level of nesting for `f`, refusing past `MAX_DEPTH`.
+    fn nested(&mut self, f: impl FnOnce(&mut Self) -> Result<Expr, String>) -> Result<Expr, String> {
+        if self.depth >= MAX_DEPTH { return Err("plural rule is nested too deeply".into()) }
+        self.depth += 1;
+        let out = f(self);
+        self.depth -= 1;
+        out
+    }
+
+    fn ternary(&mut self) -> Result<Expr, String> { self.nested(Self::ternary_inner) }
+
+    fn ternary_inner(&mut self) -> Result<Expr, String> {
         let cond = self.binary(0)?;
         if self.peek() != Some(&Tok::Q) { return Ok(cond) }
         self.at += 1;
@@ -145,7 +166,7 @@ impl Parser {
 
     fn unary(&mut self) -> Result<Expr, String> {
         match self.toks.get(self.at).cloned() {
-            Some(Tok::Op("!")) => { self.at += 1; Ok(Expr::Not(Box::new(self.unary()?))) }
+            Some(Tok::Op("!")) => { self.at += 1; Ok(Expr::Not(Box::new(self.nested(Self::unary)?))) }
             Some(Tok::N) => { self.at += 1; Ok(Expr::N) }
             Some(Tok::Num(v)) => { self.at += 1; Ok(Expr::Num(v)) }
             Some(Tok::Open) => {
@@ -171,8 +192,9 @@ fn eval(e: &Expr, n: i64) -> i64 {
             let (a, b) = (eval(a, n), eval(b, n));
             match op {
                 Op::Mul => a.wrapping_mul(b),
-                Op::Div => if b == 0 { 0 } else { a / b },
-                Op::Rem => if b == 0 { 0 } else { a % b },
+                // Wrapping: `i64::MIN / -1` would otherwise panic, even in a release build.
+                Op::Div => if b == 0 { 0 } else { a.wrapping_div(b) },
+                Op::Rem => if b == 0 { 0 } else { a.wrapping_rem(b) },
                 Op::Add => a.wrapping_add(b),
                 Op::Sub => a.wrapping_sub(b),
                 Op::Lt => (a < b) as i64,
@@ -236,7 +258,8 @@ mod tests {
 
     #[test]
     fn bad_headers_fall_back_to_english() {
-        for bad in ["", "nplurals=2;", "plural=n!=1;", "nplurals=x; plural=n;", "nplurals=2; plural=(n !=;", "nplurals=2; plural=n $ 1;", "nplurals=0; plural=0;"] {
+        for bad in ["", "nplurals=2;", "plural=n!=1;", "nplurals=x; plural=n;", "nplurals=2; plural=(n !=;", "nplurals=2; plural=n $ 1;", "nplurals=0; plural=0;",
+            "nplurals=7; plural=0;", "nplurals=99999999999; plural=0;"] {
             assert!(Plurals::parse(bad).is_err(), "{bad}");
             assert_eq!(Plurals::from_header(Some(bad)), Plurals::default());
         }
@@ -244,5 +267,27 @@ mod tests {
         assert_eq!(Plurals::from_header(None).index(3), 1);
         // A rule that answers past the last form is held to it.
         assert_eq!(Plurals::parse("nplurals=2; plural=n;").unwrap().index(9), 1);
+    }
+
+    #[test]
+    fn overflowing_division_does_not_panic() {
+        assert_eq!(Rule::parse("(0-9223372036854775807-1)/(0-1)").unwrap().eval(0), i64::MIN);
+        assert_eq!(Rule::parse("(0-9223372036854775807-1)%(0-1)").unwrap().eval(0), 0);
+        let p = Plurals::parse("nplurals=2; plural=(0-9223372036854775807-1)/(0-1);").unwrap();
+        assert_eq!(p.index(1), 0);
+    }
+
+    #[test]
+    fn deep_or_long_rules_are_refused() {
+        let deep = format!("{}n{}", "(".repeat(5000), ")".repeat(5000));
+        assert!(Rule::parse(&deep).is_err());
+        assert!(Rule::parse(&format!("{}n", "!".repeat(5000))).is_err());
+        assert!(Rule::parse(&vec!["n"; 5000].join("+")).is_err());
+        // Within the length limit but nested past the depth limit.
+        assert!(Rule::parse(&format!("{}n{}", "(".repeat(100), ")".repeat(100))).is_err());
+        assert!(Rule::parse(&format!("{}n", "!".repeat(100))).is_err());
+        assert_eq!(Plurals::from_header(Some(&format!("nplurals=2; plural={deep};"))), Plurals::default());
+        // Real nesting still works.
+        assert_eq!(Rule::parse(&format!("{}n{}", "(".repeat(20), ")".repeat(20))).unwrap().eval(4), 4);
     }
 }

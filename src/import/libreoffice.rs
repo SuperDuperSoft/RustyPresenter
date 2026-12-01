@@ -780,7 +780,7 @@ pub(crate) mod tests {
         let lo = LibreOffice::new(tools::find_soffice().unwrap(), &dir);
         let pdf = lo.to_pdf(&input, &work, &quiet, &CancellationToken::new()).await.unwrap();
         let renderer = crate::import::pdf::PdfRenderer::start(&dir).unwrap();
-        let pages = renderer.render(pdf, work.join("slides"), Some(16.0 / 9.0), Box::new(|_, _| ()), CancellationToken::new()).await.unwrap();
+        let pages = renderer.render(pdf, work.join("slides"), crate::import::pdf::Shape::Ratio(16.0 / 9.0), Box::new(|_, _| ()), CancellationToken::new()).await.unwrap();
         assert_eq!(pages.len(), 3);
         assert_eq!(image::open(&pages[0]).unwrap().to_rgb8().dimensions(), (1920, 1080));
         if let Some(keep) = std::env::var_os("RP_KEEP_SLIDE") {

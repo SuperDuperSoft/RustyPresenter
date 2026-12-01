@@ -71,7 +71,7 @@ impl Operator {
     /// A copy of `item` at `position`, selected.
     fn paste_item(self: &Rc<Self>, item: ServiceItem, position: usize) {
         let me = Rc::downgrade(self);
-        self.ops.call::<Added>("service/add", json!({ "item": item, "position": position }), move |r| {
+        self.ops.call::<Added>("service/add", json!({ "item": copy_body(&item), "position": position }), move |r| {
             let Some(op) = me.upgrade() else { return };
             match r { Ok(Added { id }) => op.select_added(id), Err(e) => op.toast(e, true) }
         });
@@ -118,6 +118,17 @@ impl Operator {
 fn copy(item: ServiceItem) {
     let link = crate::ui::dialogs::add_youtube::pasted_link();
     CLIP.with(|c| *c.borrow_mut() = Some((item, link)));
+}
+
+/// `item` as `service/add` takes it for a copy. A passage with no Also Bibles leaves the key out when saved, which
+/// `service/add` reads as "no choice made" and fills with the church's Also Bibles; a copy says "none" so it shows
+/// what the original shows.
+fn copy_body(item: &ServiceItem) -> serde_json::Value {
+    let mut v = json!(item);
+    if v.get("kind").and_then(serde_json::Value::as_str) == Some("scripture") && v.get("also").is_none() {
+        v["also"] = json!([]);
+    }
+    v
 }
 
 /// Forgets the copied item (each test starts with none).
@@ -213,6 +224,33 @@ mod tests {
         chord(&op, Key::Control, "d");
         chord(&op, Key::Alt, char::from(Key::DownArrow));
         assert_eq!(titles(&app), ["A", "B"]);
+    }
+
+    #[test]
+    fn a_copied_passage_keeps_having_no_also_bibles() {
+        let app = test_app();
+        app.data().settings.also_show = vec!["WEB".into()];
+        let verses = vec![crate::model::VerseText::new("John 3:16", "For God so loved")];
+        let item = ServiceItem {
+            id: Uuid::new_v4(),
+            kind: ItemKind::Scripture { reference: "John 3:16".into(), translation: "KJV".into(), verses, per_slide: 0, text_size: 0, also: vec![], layout: crate::scripture::ParallelLayout::Stacked, breaks: Default::default() },
+            background: None, notes: String::new(), theme: None,
+        };
+        assert_eq!(copy_body(&item)["also"], json!([]));
+        app.data().services[0].items.push(item.clone());
+        let op = opened(&app);
+        click_row(&op, item.id);
+        chord(&op, Key::Control, "d");
+        let data = app.data();
+        let items = &data.services[0].items;
+        assert_eq!(items.len(), 2);
+        match (&items[0].kind, &items[1].kind) {
+            (ItemKind::Scripture { layout: was, .. }, ItemKind::Scripture { also, layout, .. }) => {
+                assert!(also.is_empty(), "the copy has no Also Bibles either: {also:?}");
+                assert_eq!((layout, was), (&crate::scripture::ParallelLayout::Stacked, &crate::scripture::ParallelLayout::Stacked));
+            }
+            other => panic!("not two passages: {other:?}"),
+        }
     }
 
     #[test]

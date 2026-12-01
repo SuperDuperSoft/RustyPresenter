@@ -76,17 +76,30 @@ impl Selected {
 }
 
 /// Sends one change; `done` says what happened in a short message.
-fn send(op: &Rc<Operator>, body: Value, done: String) {
+fn send(op: &Rc<Operator>, body: Value, done: String) { send_and_show(op, body, done, false) }
+
+/// `send`, and with `show_now` the live item is drawn again once the change is saved. Only then: the redraw sent
+/// beside the change could run first and put the old words back on the screen.
+fn send_and_show(op: &Rc<Operator>, body: Value, done: String, show_now: bool) {
     let me = Rc::downgrade(op);
     op.ops().call::<Value>("song/slides", body, move |r| {
         let Some(op) = me.upgrade() else { return };
-        match r { Ok(_) => op.toast(done, false), Err(e) => op.toast(e, true) }
+        match r {
+            Ok(_) => {
+                op.toast(done, false);
+                if show_now { crate::ui::dialogs::song_editor::refresh_live(&op) }
+            }
+            Err(e) => op.toast(e, true),
+        }
     });
 }
 
 /// A change of the song's words (and what it means for its orders).
-fn send_change(op: &Rc<Operator>, song_id: Uuid, c: Change, done: String) {
-    send(op, json!({ "song_id": song_id, "lyrics": c.lyrics, "fixes": c.fixes }), done)
+fn send_change(op: &Rc<Operator>, song_id: Uuid, c: Change, done: String) { send_words(op, song_id, c, done, false) }
+
+/// `send_change`, showing the change at once with `show_now` (see `send_and_show`).
+fn send_words(op: &Rc<Operator>, song_id: Uuid, c: Change, done: String, show_now: bool) {
+    send_and_show(op, json!({ "song_id": song_id, "lyrics": c.lyrics, "fixes": c.fixes }), done, show_now)
 }
 
 /// A new order for the selected item (its own, for this service), with where each part went.
@@ -181,8 +194,7 @@ fn save(op: &Rc<Operator>, text: &str, show_now: bool) {
         Ok(c) if c.lyrics == sel.song.lyrics => {}
         Ok(c) => {
             let msg = if t.adding { s::added() } else if lines.iter().all(|l| l.trim().is_empty()) { s::deleted() } else { s::saved() };
-            send_change(op, sel.song.id, c, msg);
-            if show_now { crate::ui::dialogs::song_editor::refresh_live(op) }
+            send_words(op, sel.song.id, c, msg, show_now);
         }
         Err(e) => refused(op, e),
     }

@@ -2,7 +2,7 @@
 //! happens in a `WorkDir`, and one `App::edit` adds the deck once every slide is in the store, so a failed or
 //! cancelled import adds nothing.
 use super::{
-    CANCELLED, Stage, WorkDir, libreoffice::LibreOffice, notes, pdf::PdfRenderer, percent, powerpoint::PowerPoint,
+    CANCELLED, Stage, WorkDir, libreoffice::LibreOffice, notes, pdf::{PdfRenderer, Shape}, percent, powerpoint::PowerPoint,
     sniff::{self, encrypted, Kind, not_presentation},
     strings::{self, fallback_note, keynote_package, lo_snap, pdf_no_slides, pdfium_missing, slide_not_saved},
 };
@@ -174,7 +174,7 @@ impl Import<'_> {
         let (transitions, advance) = transitions_off_thread(&input, notes::format(&kind)).await;
 
         let made = match route {
-            Route::Pdf => Made { slides: self.render(&converters, input.clone(), work.path(), None).await?, note: None },
+            Route::Pdf => Made { slides: self.render(&converters, input.clone(), work.path(), Shape::Any).await?, note: None },
             Route::LibreOffice => self.by_libreoffice(&converters, &kind, &input, work.path(), false).await?,
             Route::PowerPoint { fallback } => self.by_powerpoint(&converters, &kind, &input, work.path(), fallback && has_pdfium).await?,
             Route::Missing => unreachable!("answered above"),
@@ -227,7 +227,7 @@ impl Import<'_> {
         self.progress(Stage::Convert, 0.0);
         let pdf = lo.to_pdf(input, work, &waiting, &self.cancel).await?;
         self.progress(Stage::Convert, 1.0);
-        let slides = self.render(converters, pdf, work, expected_ratio(kind)).await?;
+        let slides = self.render(converters, pdf, work, expected_ratio(kind).map_or(Shape::Slides, Shape::Ratio)).await?;
         let expected = expected_slides(kind).filter(|n| *n != slides.len());
         // After a fallback the job already says which program made these.
         let note = match (fell_back, expected) {
@@ -238,13 +238,13 @@ impl Import<'_> {
         Ok(Made { slides, note })
     }
 
-    async fn render(&self, converters: &Converters, pdf: PathBuf, work: &Path, ratio: Option<f32>) -> Result<Vec<PathBuf>, String> {
+    async fn render(&self, converters: &Converters, pdf: PathBuf, work: &Path, shape: Shape) -> Result<Vec<PathBuf>, String> {
         let renderer = converters.pdf.as_ref().ok_or(pdfium_missing())?;
         let out = work.join("slides");
         std::fs::create_dir_all(&out).map_err(|_| slide_not_saved())?;
         let (app, job) = (self.app.clone(), self.job);
         let progress = Box::new(move |done: usize, total: usize| app.job_progress(job, percent(Stage::Render, done as f32 / total.max(1) as f32)));
-        renderer.render(pdf, out, ratio, progress, self.cancel.clone()).await
+        renderer.render(pdf, out, shape, progress, self.cancel.clone()).await
     }
 
     /// The presentation itself into the store, to run in PowerPoint.

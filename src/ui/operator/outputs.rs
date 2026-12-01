@@ -5,7 +5,6 @@ use super::{view::OperatorSnapshot, window::Operator};
 use crate::{model::ScreenTarget, ui::{OutputsStateAll, dock::PanelId, light, perf}};
 use slint::{Image, Timer, TimerMode};
 use std::{rc::Rc, time::Duration};
-use uuid::Uuid;
 
 /// How often the Stage view takes a new picture of the stage window. Each one draws that window again on the UI
 /// thread, so not more often than its clock changes.
@@ -23,9 +22,6 @@ pub(crate) struct OutputsUi {
     stage_timer: Timer,
     perf_timer: Timer,
     light_timer: Timer,
-    /// The room's first screen before Audience screen in a window moved it there: its id, output and switch, put back
-    /// when the window is closed again from the menu.
-    before_window: Option<(Uuid, ScreenTarget, bool)>,
 }
 
 impl Operator {
@@ -92,28 +88,14 @@ impl Operator {
     }
 
     /// Window → Audience screen in a window: the room shows in a plain window (for trying things out with no projector,
-    /// or to capture it). Again: the window closes and the room goes back to where it was set to show.
+    /// or to capture it). Again: the window closes and the room goes back to where it was set to show. Where it was is
+    /// kept in the saved data (`screens/room_window`), so closing this window in between does not lose the projector.
     fn toggle_room_window(self: &Rc<Self>) {
         let Some(snap) = self.state.borrow().snap.clone() else { return };
         let me = self.me.clone();
-        let done = move |r: Result<serde_json::Value, String>| if let (Some(op), Err(e)) = (me.upgrade(), r) { op.toast(&e, true) };
-        if !room_windowed(&snap) {
-            let first = snap.settings.screens.audience.screens.first();
-            self.outputs_ui.borrow_mut().before_window = first.map(|s| (s.id, s.output().target, snap.settings.screens.audience.on));
-            return self.ops.call("display/open", serde_json::json!({ "role": "room" }), done);
-        }
-        let before = self.outputs_ui.borrow_mut().before_window.take();
-        match before {
-            Some((id, target, on)) if target != ScreenTarget::Window => {
-                let me = self.me.clone();
-                self.ops.call::<serde_json::Value>("screens/update", serde_json::json!({ "id": id, "target": target }), move |r| {
-                    let Some(op) = me.upgrade() else { return };
-                    if let Err(e) = r { return op.toast(&e, true) }
-                    op.ops.call("screens/power", serde_json::json!({ "group": "audience", "on": on }), done);
-                });
-            }
-            _ => self.ops.call("screens/power", serde_json::json!({ "group": "audience", "on": false }), done),
-        }
+        self.ops.call::<serde_json::Value>("screens/room_window", serde_json::json!({ "on": !room_windowed(&snap) }), move |r| {
+            if let (Some(op), Err(e)) = (me.upgrade(), r) { op.toast(&e, true) }
+        });
     }
 }
 
@@ -252,10 +234,17 @@ mod tests {
         let a = app.data().settings.screens.audience.clone();
         assert!(a.on && a.screens[0].output().target == ScreenTarget::Window, "the room shows in a window");
         assert!(g.get_room_windowed());
+        // Where it was is in the saved data, not in this window: a new operator window still puts it back.
+        assert_eq!(app.data().settings.screens.audience_before_window, Some((a.screens[0].id, projector.clone(), false)));
+        let op = crate::ui::test_support::operator_for_tests(app.clone());
+        refresh(&op);
+        let g = op.ui.outputs_state_all();
+        assert!(g.get_room_windowed());
         g.invoke_toggle_room_window();
         refresh(&op);
         let a = app.data().settings.screens.audience.clone();
         assert_eq!((a.on, a.screens[0].output().target.clone()), (false, projector), "back to the projector, switched off as before");
         assert!(!g.get_room_windowed());
+        assert_eq!(app.data().settings.screens.audience_before_window, None, "nothing left to put back");
     }
 }

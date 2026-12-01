@@ -44,10 +44,14 @@ pub fn name(recording: &Path, n: usize) -> PathBuf {
 }
 
 /// FFmpeg copying `from` to `to` (or the end) of `src` into `out`.
-pub fn args(src: &Path, from: f64, to: Option<f64>, out: &Path) -> Vec<OsString> {
+pub fn args(src: &Path, from: f64, to: Option<f64>, out: &Path) -> Vec<OsString> { args_from(&[], src, from, to, out) }
+
+/// `args`, with `reading` said about `src` first (how FFmpeg reads it: a list of pieces, say).
+fn args_from(reading: &[&str], src: &Path, from: f64, to: Option<f64>, out: &Path) -> Vec<OsString> {
     let secs = |v: f64| format!("{:.3}", v.max(0.0));
-    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-ss"].map(OsString::from).to_vec();
-    a.extend([OsString::from(secs(from)), "-i".into(), src.into()]);
+    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y"].map(OsString::from).to_vec();
+    a.extend(reading.iter().map(|r| OsString::from(*r)));
+    a.extend([OsString::from("-ss"), OsString::from(secs(from)), "-i".into(), src.into()]);
     if let Some(to) = to { a.extend([OsString::from("-t"), secs(to - from).into()]) }
     a.extend(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"].map(OsString::from));
     a.push(out.into());
@@ -56,11 +60,70 @@ pub fn args(src: &Path, from: f64, to: Option<f64>, out: &Path) -> Vec<OsString>
 
 /// Copies each clip out of the finished `recording`. Blocks: run it off the UI thread. Each clip's file, or why
 /// it could not be made.
-pub fn cut(ffmpeg: &Path, recording: &Path, clips: &[(f64, Option<f64>)]) -> Vec<Result<PathBuf, String>> {
+pub fn cut(ffmpeg: &Path, recording: &Path, clips: &[(f64, Option<f64>)]) -> Vec<Result<PathBuf, String>> { cut_from(ffmpeg, &[], recording, recording, clips) }
+
+/// Copies each clip out of what the recording `ended` left. Cut into pieces (More settings), the pieces are read
+/// one after another as the one recording they were: the marks are seconds into the whole recording, and a clip
+/// may run from one piece into the next. The clips are named after the whole recording, not its first piece.
+/// Blocks: run it off the UI thread.
+pub fn cut_ended(ffmpeg: &Path, ended: &super::run::Ended, clips: &[(f64, Option<f64>)]) -> Vec<Result<PathBuf, String>> {
+    if ended.pieces.len() < 2 { return ended.file.as_deref().map(|f| cut(ffmpeg, f, clips)).unwrap_or_default() }
+    let whole = whole_of(&ended.pieces[0]);
+    let stem = whole.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let list = whole.with_file_name(format!("{stem} pieces.ffconcat"));
+    if std::fs::write(&list, concat_list(&ended.pieces)).is_err() {
+        return (1..=clips.len()).map(|n| Err(name(&whole, n).display().to_string())).collect();
+    }
+    // Joined into one file first (copied, not re-encoded), then cut as a single recording is. FFmpeg's concat
+    // reader does not seek within the pieces: cut from it directly, a clip began seconds before its mark.
+    let ext = whole.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let joined = whole.with_file_name(format!("{stem} joined{ext}"));
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(&list)
+        .args(["-map", "0", "-c", "copy"]).arg(&joined)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; cmd.creation_flags(crate::platform::proc::creation_flags()); }
+    let ok = cmd.status().is_ok_and(|s| s.success()) && joined.is_file();
+    let _ = std::fs::remove_file(&list);
+    let made = if ok {
+        cut_from(ffmpeg, &[], &joined, &whole, clips)
+    } else {
+        (1..=clips.len()).map(|n| Err(name(&whole, n).display().to_string())).collect()
+    };
+    let _ = std::fs::remove_file(&joined);
+    made
+}
+
+/// The whole recording's name from its first piece's (`advanced::piece_name`): "Recording part 1.mp4" →
+/// "Recording.mp4".
+fn whole_of(first: &Path) -> PathBuf {
+    let stem = first.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = first.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    first.with_file_name(format!("{}{ext}", stem.strip_suffix(" part 1").unwrap_or(stem.as_str())))
+}
+
+/// FFmpeg's list of `files` to read one after another (its concat reader). A `'` in a name is written `'\''`.
+fn concat_list(files: &[PathBuf]) -> String {
+    let mut s = String::from("ffconcat version 1.0\n");
+    for f in files {
+        let f = std::path::absolute(f).unwrap_or_else(|_| f.clone());
+        s += &format!("file '{}'\n", f.to_string_lossy().replace('\'', r"'\''"));
+    }
+    s
+}
+
+/// Copies each clip out of `src` (read as `reading` says), named after `recording`.
+fn cut_from(ffmpeg: &Path, reading: &[&str], src: &Path, recording: &Path, clips: &[(f64, Option<f64>)]) -> Vec<Result<PathBuf, String>> {
     clips.iter().enumerate().map(|(i, (from, to))| {
         let out = name(recording, i + 1);
-        let ok = std::process::Command::new(ffmpeg).args(args(recording, *from, *to, &out)).stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        let mut cmd = std::process::Command::new(ffmpeg);
+        cmd.args(args_from(reading, src, *from, *to, &out)).stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        // No console window flashing up over the operator's for each clip.
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; cmd.creation_flags(crate::platform::proc::creation_flags()); }
+        let ok = cmd.status().is_ok_and(|s| s.success());
         if ok && out.is_file() { Ok(out) } else { let _ = std::fs::remove_file(&out); Err(out.display().to_string()) }
     }).collect()
 }
@@ -122,6 +185,45 @@ mod tests {
         };
         assert!((1.8..2.4).contains(&secs(&files[0])), "{}", secs(&files[0]));
         assert!((1.8..2.4).contains(&secs(&files[1])), "{}", secs(&files[1]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clips_of_a_recording_in_pieces_are_named_after_the_whole_and_read_from_every_piece() {
+        assert_eq!(whole_of(Path::new("/r/Sunday part 1.mp4")), Path::new("/r/Sunday.mp4"));
+        assert_eq!(whole_of(Path::new("/r/Sunday.mkv")), Path::new("/r/Sunday.mkv"));
+        let list = concat_list(&[PathBuf::from("/r/Pastor's part 1.mp4"), PathBuf::from("/r/Pastor's part 2.mp4")]);
+        assert!(list.starts_with("ffconcat version 1.0\n"), "{list}");
+        assert_eq!(list.lines().filter(|l| l.starts_with("file '") && l.contains(r"Pastor'\''s part ")).count(), 2, "{list}");
+        let a: Vec<String> = args_from(&["-f", "concat", "-safe", "0"], Path::new("l.ffconcat"), 2.0, Some(5.0), Path::new("c.mp4")).into_iter().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert!(a.windows(8).any(|w| w == ["-f", "concat", "-safe", "0", "-ss", "2.000", "-i", "l.ffconcat"]), "{a:?}");
+    }
+
+    #[test]
+    fn a_clip_is_cut_across_two_pieces_of_a_real_video() {
+        let Some(ff) = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).flat_map(|d| [d.join("ffmpeg"), d.join("ffmpeg.exe")]).find(|p| p.is_file())) else {
+            return eprintln!("no ffmpeg here: skipped");
+        };
+        let dir = std::env::temp_dir().join(format!("rp-test-clippieces-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two pieces of three seconds, a keyframe every second, each starting at 0 (as `advanced::split_args` makes them).
+        let pieces: Vec<PathBuf> = (1..=2).map(|n| dir.join(format!("Recording part {n}.mp4"))).collect();
+        for p in &pieces {
+            assert!(std::process::Command::new(&ff).args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=3", "-c:v", "libx264", "-g", "30"])
+                .arg(p).status().unwrap().success());
+        }
+        let ended = super::super::run::Ended { file: Some(pieces[0].clone()), pieces: pieces.clone(), ..Default::default() };
+        // From 2 s into the first piece to 2 s into the second; then one wholly in the second piece.
+        let made: Vec<PathBuf> = cut_ended(&ff, &ended, &[(2.0, Some(5.0)), (4.0, None)]).into_iter().map(|r| r.unwrap()).collect();
+        assert_eq!(made, [dir.join("Recording clip 1.mp4"), dir.join("Recording clip 2.mp4")]);
+        let secs = |f: &Path| {
+            let o = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(f).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().unwrap_or(0.0)
+        };
+        assert!((2.8..3.4).contains(&secs(&made[0])), "{}", secs(&made[0]));
+        assert!((1.8..2.4).contains(&secs(&made[1])), "{}", secs(&made[1]));
+        assert!(!dir.join("Recording pieces.ffconcat").exists(), "the list is not left behind");
+        assert!(!dir.join("Recording joined.mp4").exists(), "nor the joined copy");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

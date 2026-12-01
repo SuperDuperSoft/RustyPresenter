@@ -169,6 +169,23 @@ fn save_settings_keeps_translation_and_displays_changed_meanwhile() {
 }
 
 #[test]
+fn save_settings_keeps_what_other_controls_saved_meanwhile() {
+    let app = test_app();
+    let op = opened(&app);
+    open(&op, SettingsTab::Songs);
+    g(&op).set_ccli("778".into());
+    // Saved at once while the window is open (the Bible page's Also chips, the slides' drawing height).
+    app.data().settings.also_show = vec!["WEB".into()];
+    app.data().settings.draw_height = 1080;
+    refresh(&op);
+    click(&op, "SettingsWindow::save");
+    let s = app.data().settings.clone();
+    assert_eq!(s.also_show, ["WEB"], "the Also Bibles chosen meanwhile are kept");
+    assert_eq!(s.draw_height, 1080);
+    assert_eq!(s.church_ccli, "778", "and what was changed here is saved");
+}
+
+#[test]
 fn cancel_discards_changes() {
     let app = test_app();
     let op = opened(&app);
@@ -539,8 +556,11 @@ fn the_graphics_test_shows_each_choice_and_use_this_saves_the_pick() {
 fn graphics_choices() -> Vec<crate::model::Graphics> { crate::video::graphics::available(crate::video::graphics::Build::this()) }
 
 fn edit_for(app: &Arc<App>) -> Edit {
+    // Read once: a second `app.data()` in the same expression waits for ever on the first one's lock.
+    let settings = app.data().settings.clone();
     Edit {
-        settings: std::cell::RefCell::new(app.data().settings.clone()),
+        settings: std::cell::RefCell::new(settings.clone()),
+        opened: std::cell::RefCell::new(settings),
         backups: Default::default(),
         look: Default::default(),
         bible: Default::default(),
@@ -830,4 +850,27 @@ fn an_untouched_form_reads_back_the_settings_it_was_given() {
     let mut read = saved.clone();
     read_form(&g(&op), &mut read);
     assert_eq!(read, saved);
+}
+
+#[test]
+fn closing_settings_drops_its_questions_outside_the_state_borrow() {
+    // An unanswered question over Settings can own things (an import's "Importing…" row) whose Drop reads
+    // `op.state`; closing Settings must not drop them while it holds `op.state` (that panicked).
+    struct ReadsState(std::rc::Weak<Operator>);
+    impl Drop for ReadsState {
+        fn drop(&mut self) {
+            if let Some(op) = self.0.upgrade() { let _ = op.state.borrow().asks; }
+        }
+    }
+    let app = test_app();
+    let op = opened(&app);
+    open(&op, SettingsTab::Songs);
+    settle();
+    let held = ReadsState(Rc::downgrade(&op));
+    crate::ui::dialogs::ask::in_settings(&op, || {
+        crate::ui::dialogs::ask::confirm(&op, "Keep?", "OK", "Cancel", false, move |_| drop(held))
+    });
+    assert_eq!(crate::ui::dialogs::settings_window::win(&op).get_ask().row_count(), 1, "asked over Settings");
+    close(&op);
+    assert_eq!(crate::ui::dialogs::settings_window::win(&op).get_ask().row_count(), 0, "the question went with it");
 }

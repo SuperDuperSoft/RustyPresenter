@@ -4,6 +4,11 @@ name: LGPL libmpv
 # packaging/pins.env). Publishing is manual: download the artifacts of a green run,
 # create release `libmpv-r<N>` with the three zips and libmpv-sources-r<N>.tar.xz, then
 # put the zips' sha256 values into packaging/pins.env.
+# Create it with `gh release create libmpv-r<N> ... --latest=false` (or as a prerelease)
+# so it never becomes the repo's "Latest" release: the app's update check reads Latest
+# and must only ever see app releases (vX.Y.Z). Check afterwards that
+# `gh release view --repo SuperDuperSoft/RustyPresenter` shows an app release; if not,
+# run `gh release edit v<app version> --repo SuperDuperSoft/RustyPresenter --latest`.
 on:
   workflow_dispatch:
     inputs:
@@ -55,7 +60,7 @@ jobs:
       # Toolchain only. Never MSYS2's ffmpeg or mpv packages.
       - name: MSYS2 UCRT64
         if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: UCRT64
           update: true

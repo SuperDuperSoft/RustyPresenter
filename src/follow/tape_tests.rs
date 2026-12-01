@@ -115,6 +115,27 @@ fn a_break_in_the_sound_is_kept_as_silence() {
 }
 
 #[test]
+fn a_break_too_long_to_keep_ends_the_tape_without_filling_it() {
+    let root = tmp();
+    let tape = Tape::default();
+    let dir = tape.start(&root, when(), json!({})).unwrap();
+    second(&tape, 0.0, |_| vec![]);
+    // The tape is a moment short of its longest, and then the sound stops for longer than that moment.
+    let kept = {
+        let mut open = tape.open.lock().unwrap();
+        let o = open.as_mut().unwrap();
+        std::mem::replace(&mut o.samples, ((MAX_SECS - 0.2) * RATE as f64) as u64)
+    };
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    tape.frame(&[1; 320], 0.0, &[]);
+    assert!(!tape.on() && tape.running().is_none(), "the tape ended");
+    // Neither the break nor the frame after it was written: only the sound before it.
+    let wav = std::fs::read(dir.join(SOUND_FILE)).unwrap();
+    assert_eq!((wav.len() - 44) as u64, kept * 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn something_else_live_ends_the_song() {
     let root = tmp();
     let tape = Tape::default();

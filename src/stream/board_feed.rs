@@ -59,9 +59,25 @@ pub fn drift_step(elapsed: Duration, written: u64, rate: u32) -> i64 {
     if behind > frames(BEHIND_MOST) { 1 } else if behind < -frames(AHEAD_MOST) { -1 } else { 0 }
 }
 
+/// Sound this far ahead of the clock can only be a backlog that came all at once after a gap the clock already
+/// filled with silence (a phone's Wi-Fi stalling, an input's FFmpeg held up): no piece of an input that keeps
+/// sending is this long. Past the gap of `GONE_AFTER` and a piece's swing.
+const AHEAD_JUMP: Duration = Duration::from_millis(250);
+
+/// How many frames to cut from the front of `heard` new frames (the oldest, whose time silence has already taken),
+/// `written` having gone out `elapsed` after the start at `rate`. Cut back to `AHEAD_MOST` ahead, keeping at least
+/// one frame; 0 while not past `AHEAD_JUMP`. Left alone, that sound was late against the picture for most of the
+/// service, as `drift_step` takes back only a frame at a time.
+fn catch_up(elapsed: Duration, written: u64, heard: usize, rate: u32) -> usize {
+    let frames = |d: Duration| (d.as_secs_f64() * f64::from(rate)) as i64;
+    let ahead = written as i64 + heard as i64 - frames(elapsed);
+    if heard == 0 || ahead <= frames(AHEAD_JUMP) { return 0 }
+    ((ahead - frames(AHEAD_MOST)).max(0) as usize).min(heard - 1)
+}
+
 /// `drift_step` done to `buf` (whole frames of `frame` bytes, at least one): its last frame said twice, or left out.
 /// The frames added (+1, -1 or 0).
-fn keep_step(buf: &mut Vec<u8>, frame: usize, step: i64) -> i64 {
+pub(super) fn keep_step(buf: &mut Vec<u8>, frame: usize, step: i64) -> i64 {
     if frame == 0 || buf.len() < frame { return 0 }
     match step {
         1 => { buf.extend_from_within(buf.len() - frame..); 1 }
@@ -197,8 +213,11 @@ fn run(reader: Reader, port: u16, stop: &AtomicBool, silent: &AtomicBool, mute: 
         }
         buf.clear();
         if let Some(i) = &input { while let Ok(b) = i.rx.try_recv() { buf.extend_from_slice(&b) } }
-        let heard = whole_frames(&mut buf, &mut part, frame);
+        let mut heard = whole_frames(&mut buf, &mut part, frame);
         if heard > 0 { last_heard = Instant::now() }
+        // Late sound after a gap filled with silence: its oldest part cut, so the input is back with the picture.
+        let cut = catch_up(t0.elapsed(), written, heard, FORMAT.rate);
+        if cut > 0 { let _ = buf.drain(..cut * frame); heard -= cut }
         let p = peak(&buf);
         written += heard as u64;
         // While the input sends: held to the clock a frame at a time (`drift_step`).
@@ -284,6 +303,22 @@ mod tests {
         // A good card (20 parts in a million, 72 ms an hour) is left alone.
         let (good, _) = an_hour(-20.0);
         assert!((good - 72.0).abs() < 2.0, "{good:.1}");
+    }
+
+    #[test]
+    fn late_sound_after_a_gap_is_cut_back_to_the_clock() {
+        let rate = FORMAT.rate;
+        let ms = |m: u64| m * u64::from(rate) / 1000;
+        // 600 ms of silence put in by the clock (to 10 ms short of it), then 700 ms of sound all at once.
+        let (elapsed, written, heard) = (Duration::from_millis(600), ms(590), ms(700) as usize);
+        let cut = catch_up(elapsed, written, heard, rate);
+        let ahead = (written + (heard - cut) as u64) as i64 - ms(600) as i64;
+        assert!((0..=ms(50) as i64).contains(&ahead), "{ahead} frames ahead after the cut");
+        // An ordinary piece (130 ms, at the clock) is never cut, nor is nothing.
+        assert_eq!(catch_up(elapsed, ms(600), ms(130) as usize, rate), 0);
+        assert_eq!(catch_up(elapsed, ms(2000), 0, rate), 0);
+        // At least one frame is kept.
+        assert_eq!(catch_up(Duration::ZERO, ms(5000), 10, rate), 9);
     }
 
     #[test]

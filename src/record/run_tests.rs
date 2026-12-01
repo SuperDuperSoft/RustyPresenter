@@ -255,6 +255,47 @@ fn a_part_left_by_a_crash_is_finished_next_time_and_a_broken_one_is_kept_as_mkv(
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A one-second H.264 part, as a recording leaves it.
+fn make_part(ff: &Path, part: &Path) {
+    let made = std::process::Command::new(ff).args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=1", "-c:v", "libx264", "-f", "matroska"]).arg(part).status().unwrap();
+    assert!(made.success());
+}
+
+#[test]
+fn two_finishers_at_once_finish_a_leftover_part_once() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = scratch("left-twice");
+    let out = dir.join("Recording crashed.mp4");
+    make_part(&ff, &partial_of(&out));
+    // The one at start-up after a crash, and the one Go Live starts a moment later.
+    let finishers: Vec<_> = [PathBuf::new(), dir.join("Recording now.recording.mkv")].into_iter().map(|current| {
+        let (ff, dir) = (ff.clone(), dir.clone());
+        std::thread::spawn(move || finish_leftovers(&ff, &dir, &current))
+    }).collect();
+    let ended: Vec<Ended> = finishers.into_iter().flat_map(|t| t.join().unwrap()).collect();
+    assert_eq!(ended, [Ended { file: Some(out.clone()), problem: None, ..Ended::default() }], "finished once, by one of them");
+    assert_eq!(probe(&out).0[0].1, "h264");
+    assert!(leftovers(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_leftover_part_is_never_finished_over_a_file_already_there() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = scratch("left-over");
+    let out = dir.join("Recording old.mp4");
+    // Finished before, but its part could not be removed then (another program had it open).
+    std::fs::write(&out, b"the good recording").unwrap();
+    make_part(&ff, &partial_of(&out));
+    let ended = finish_leftovers(&ff, &dir, Path::new(""));
+    let again = dir.join("Recording old (2).mp4");
+    assert_eq!(ended, [Ended { file: Some(again.clone()), problem: None, ..Ended::default() }]);
+    assert_eq!(std::fs::read(&out).unwrap(), b"the good recording");
+    assert_eq!(probe(&again).0[0].1, "h264");
+    assert!(leftovers(&dir).is_empty() && !dir.join("Recording old.recording.json").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn toasts_say_where_the_file_is_and_what_went_wrong() {
     let mp4 = Ended { file: Some("/r/a.mp4".into()), problem: None, ..Ended::default() };

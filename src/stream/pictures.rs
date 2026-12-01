@@ -170,12 +170,15 @@ struct State {
     last: Scene,
     words: Option<(RenderKey, Option<Arc<Vec<u8>>>)>,
     card: Option<(Scene, Card, Option<String>, Option<Arc<Vec<u8>>>)>,
+    /// A card's picture file as last read (by its path; `None`: it could not be read), so a countdown ticking
+    /// under it does not read and fit the file again every second. Forgotten while no card is shown.
+    card_file: Option<(String, Option<Arc<Vec<u8>>>)>,
     /// The church's scene made ready last (wide and tall, its clocks as last drawn), and what it was made from.
     own: Option<(OwnScene, Arc<Prepared>, Option<Arc<Prepared>>)>,
 }
 
 impl State {
-    fn new(size: (u32, u32)) -> State { State { size, fonts: crate::render::Fonts::new(), last: Scene::Screen, words: None, card: None, own: None } }
+    fn new(size: (u32, u32)) -> State { State { size, fonts: crate::render::Fonts::new(), last: Scene::Screen, words: None, card: None, card_file: None, own: None } }
 
     fn tick(&mut self, look: &Look, camera: bool, slot: &Slot) {
         let (info, choice, countdown) = (look.info)();
@@ -192,6 +195,8 @@ impl State {
         let words = if wants_words { self.words_picture(look) } else { None };
         let card = look.cards.of(scene).map(|c| self.card_picture(c, scene, countdown.filter(|_| scene == Scene::StartingSoon), &look.theme));
         let card = card.flatten();
+        // Read again the next time a card shows, in case the picture was changed meanwhile.
+        if look.cards.of(scene).is_none() { self.card_file = None }
         let transition = own_scenes::transition_to(scene, &look.own, &look.more.transition);
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Shown { scene, words, card, own, own_tall, transition };
     }
@@ -224,10 +229,23 @@ impl State {
     }
 
     fn card_picture(&mut self, card: &Card, scene: Scene, countdown: Option<String>, theme: &Theme) -> Option<Arc<Vec<u8>>> {
+        // A picture file is the same whatever the countdown says: the same one is given each time (so the stream's
+        // picture is not put together again either). Its words, when it cannot be read, show the countdown.
+        if let Some(p) = self.file_picture(&card.picture) { return Some(p) }
         if let Some((s, c, t, p)) = &self.card && *s == scene && c == card && *t == countdown { return p.clone() }
-        let p = picture_file(&card.picture, self.size).or_else(|| self.draw(&card_key(card, scene, countdown.as_deref(), theme, self.size)));
+        let p = self.draw(&card_key(card, scene, countdown.as_deref(), theme, self.size));
         self.card = Some((scene, card.clone(), countdown, p.clone()));
         p
+    }
+
+    /// The card's picture file `path` fitted to the stream, read once for as long as the card shows.
+    fn file_picture(&mut self, path: &str) -> Option<Arc<Vec<u8>>> {
+        let path = path.trim();
+        if path.is_empty() { return None }
+        if let Some((p, got)) = &self.card_file && p == path { return got.clone() }
+        let got = picture_file(path, self.size);
+        self.card_file = Some((path.to_string(), got.clone()));
+        got
     }
 
     fn draw(&mut self, key: &RenderKey) -> Option<Arc<Vec<u8>>> {
@@ -319,6 +337,12 @@ mod tests {
         image::RgbaImage::from_pixel(16, 9, image::Rgba([200, 0, 0, 255])).save(&path).unwrap();
         let p = picture_file(path.to_str().unwrap(), SIZE).unwrap();
         assert_eq!(&p[..4], &[200, 0, 0, 255]);
+        // The countdown ticking under it does not read it again: the very same picture each second.
+        let mut s = State::new(SIZE);
+        let card = Card { words: String::new(), picture: path.to_str().unwrap().into() };
+        let a = s.card_picture(&card, Scene::StartingSoon, Some("4:32".into()), &Theme::default()).unwrap();
+        let b = s.card_picture(&card, Scene::StartingSoon, Some("4:31".into()), &Theme::default()).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
         let _ = std::fs::remove_dir_all(dir);
     }
 

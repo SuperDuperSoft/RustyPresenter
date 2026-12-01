@@ -302,8 +302,8 @@ pub fn upload(op: &Rc<Operator>, done: impl FnOnce(Vec<MediaFile>) + 'static) {
 }
 
 /// Imports every file in turn with `Ops::import(Media)` (`operator.js:711-713`), then calls `done` with what was
-/// added and toasts "Added to the media library — pick it here". The first failure is an error toast with the
-/// core's message, and the rest are not imported (the web's `guard`).
+/// added and toasts "Added to the media library — pick it here". The first failure (or Cancel) stops it, with an
+/// error toast saying the core's message; the files added before it still go to `done`.
 pub fn upload_files(op: &Rc<Operator>, paths: Vec<PathBuf>, done: impl FnOnce(Vec<MediaFile>) + 'static) {
     fn next(op: &Rc<Operator>, mut rest: std::vec::IntoIter<PathBuf>, mut got: Vec<MediaFile>, done: Box<dyn FnOnce(Vec<MediaFile>)>) {
         let Some(path) = rest.next() else {
@@ -317,9 +317,13 @@ pub fn upload_files(op: &Rc<Operator>, paths: Vec<PathBuf>, done: impl FnOnce(Ve
             match r {
                 Ok(Imported::Media(m)) => { got.push(m); next(&op, rest, got, done) }
                 Ok(_) => next(&op, rest, got, done),
-                // The operator pressed Cancel on the card: nothing to say, and nothing more to add.
-                Err(e) if e == CANCELLED => {}
-                Err(e) => op.toast(e, true),
+                // The operator pressed Cancel on the card: nothing to say, and nothing more to add. The files
+                // already added still go to `done`, so the open picker lists them.
+                Err(e) if e == CANCELLED => if !got.is_empty() { done(got) },
+                Err(e) => {
+                    if !got.is_empty() { done(got) }
+                    op.toast(e, true)
+                }
             }
         });
     }
@@ -333,6 +337,19 @@ mod tests {
 
     fn media(name: &str, kind: MediaKind, status: MediaStatus) -> MediaFile {
         MediaFile { id: Uuid::new_v4(), name: name.into(), kind, asset: format!("{name}.bin"), status, original_asset: None, duration: None, thumb: None, size: None, folder: String::new() }
+    }
+
+    #[test]
+    fn a_failed_file_still_hands_back_the_ones_added_before_it() {
+        let app = crate::app::test_app();
+        let op = crate::ui::operator::window::testing::open(&app);
+        crate::ui::ops::testing::will_import(Ok(crate::app::Imported::Media(media("One", MediaKind::Image, MediaStatus::Ready))));
+        crate::ui::ops::testing::will_import(Err("A damaged picture".into()));
+        let got: std::rc::Rc<std::cell::RefCell<Option<Vec<MediaFile>>>> = Default::default();
+        let to = got.clone();
+        upload_files(&op, vec!["one.png".into(), "two.png".into(), "three.png".into()], move |m| *to.borrow_mut() = Some(m));
+        let names: Option<Vec<String>> = got.borrow().as_ref().map(|m| m.iter().map(|f| f.name.clone()).collect());
+        assert_eq!(names, Some(vec!["One".to_string()]), "the file added before the failure is handed back");
     }
 
     #[test]

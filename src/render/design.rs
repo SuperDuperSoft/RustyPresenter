@@ -24,9 +24,38 @@ pub fn slide_area((w, h): (u32, u32)) -> (f32, f32, f32, f32) {
     ((w - aw) / 2.0, (h - ah) / 2.0, aw, ah)
 }
 
+/// A decoded picture with its colours already multiplied by its alpha, as tiny-skia draws them. Shared, so a kept
+/// picture (`cache::design_picture`) is handed to each slide without copying it.
+#[derive(Clone)]
+pub struct PremulPicture(std::sync::Arc<RgbaImage>);
+
+impl PremulPicture {
+    /// `img` (straight alpha, as decoded) premultiplied in place: no copy. Solid pixels (every JPEG) stay as they are.
+    pub fn from_straight(mut img: RgbaImage) -> PremulPicture {
+        for p in img.chunks_exact_mut(4) {
+            let a = u16::from(p[3]);
+            if a == 255 { continue }
+            for c in &mut p[..3] { *c = ((u16::from(*c) * a + 127) / 255) as u8 }
+        }
+        PremulPicture(std::sync::Arc::new(img))
+    }
+
+    /// The premultiplied pixels.
+    pub fn image(&self) -> &RgbaImage { &self.0 }
+
+    /// Whether `a` and `b` are the same shared pixels (not a copy).
+    #[cfg(test)]
+    pub fn same(a: &PremulPicture, b: &PremulPicture) -> bool { std::sync::Arc::ptr_eq(&a.0, &b.0) }
+}
+
 /// Draws `d` on a transparent `canvas`. `theme_font` is used by text boxes with no font of their own; `picture`
 /// gives the decoded file of an asset (None: it can't be read, and is left out).
 pub fn render_design(fonts: &mut Fonts, d: &Design, theme_font: &str, canvas: (u32, u32), picture: &mut dyn FnMut(&str) -> Option<RgbaImage>) -> Rendered {
+    render_design_premul(fonts, d, theme_font, canvas, &mut |a| picture(a).map(PremulPicture::from_straight))
+}
+
+/// `render_design` with pictures already premultiplied (`PremulPicture`), as the renderer's kept pictures are.
+pub fn render_design_premul(fonts: &mut Fonts, d: &Design, theme_font: &str, canvas: (u32, u32), picture: &mut dyn FnMut(&str) -> Option<PremulPicture>) -> Rendered {
     let (w, h) = clamp_canvas(canvas);
     let mut px: SharedPixelBuffer<Rgba8Pixel> = SharedPixelBuffer::new(w, h);
     {
@@ -43,9 +72,10 @@ pub struct AnimLayer { pub px: SharedPixelBuffer<Rgba8Pixel>, pub x: u32, pub y:
 
 /// Draws `play`'s layers at `canvas`, each cropped to its pixels (an empty layer is left out).
 pub fn render_layers(fonts: &mut Fonts, play: &crate::design::Play, theme_font: &str, canvas: (u32, u32), picture: &mut dyn FnMut(&str) -> Option<RgbaImage>) -> Vec<AnimLayer> {
+    let mut premul = |a: &str| picture(a).map(PremulPicture::from_straight);
     play.layers().into_iter().filter_map(|(objs, obj)| {
         let d = Design { objects: objs.iter().map(|i| play.objects[*i].clone()).collect(), ..Design::default() };
-        let r = render_design(fonts, &d, theme_font, canvas, picture);
+        let r = render_design_premul(fonts, &d, theme_font, canvas, &mut premul);
         let (x, y, px) = crop(&r)?;
         Some(AnimLayer { px, x, y, obj })
     }).collect()
@@ -128,16 +158,27 @@ fn shape_path(shape: Shape, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
     }
 }
 
-fn draw_obj(pix: &mut PixmapMut, fonts: &mut Fonts, o: &Obj, (ax, ay, aw, ah): (f32, f32, f32, f32), theme_font: &str, picture: &mut dyn FnMut(&str) -> Option<RgbaImage>) {
+fn draw_obj(pix: &mut PixmapMut, fonts: &mut Fonts, o: &Obj, (ax, ay, aw, ah): (f32, f32, f32, f32), theme_font: &str, picture: &mut dyn FnMut(&str) -> Option<PremulPicture>) {
     if o.opacity == 0 || matches!(o.kind, ObjKind::Unknown) { return }
-    let sc = aw / CANVAS_W;
-    let (bw, bh) = (o.rect.w / 100.0 * aw, o.rect.h / 100.0 * ah);
-    if !(bw >= 0.5 && bh >= 0.5) { return }
-    let line_w = match &o.kind {
+    // Slide pixels per 1080p pixel: for where the object and its shadow go on the slide.
+    let slide_sc = aw / CANVAS_W;
+    let (full_w, full_h) = (o.rect.w / 100.0 * aw, o.rect.h / 100.0 * ah);
+    if !(full_w >= 0.5 && full_h >= 0.5) { return }
+    let line_w_of = |sc: f32| match &o.kind {
         ObjKind::Path { width, .. } => *width * sc,
         _ => o.look.outline.as_ref().map_or(0.0, |ol| ol.width * sc),
     };
-    let pad = (line_w / 2.0 + 2.0).ceil();
+    let pad_of = |line_w: f32| (line_w / 2.0 + 2.0).ceil();
+    // An object bigger than MAX_SIDE pixels (a 4K screen, a Grow step) is drawn smaller by `k` and enlarged by 1/k
+    // as it is placed, so it keeps its real size and shape instead of being squeezed or cropped (a little soft).
+    let room = (MAX_SIDE as f32 - 2.0 * pad_of(line_w_of(slide_sc))).max(1.0);
+    let k = (room / full_w).min(room / full_h).min(1.0);
+    if !(k > 0.0 && k.is_finite()) { return }
+    // Everything drawn into the object's own picture uses `sc`; k is 1 for any object that fits, so nothing changes.
+    let sc = slide_sc * k;
+    let (bw, bh) = (full_w * k, full_h * k);
+    let line_w = line_w_of(sc);
+    let pad = pad_of(line_w);
     let (lw, lh) = (((bw + 2.0 * pad).ceil() as u32).clamp(1, MAX_SIDE), ((bh + 2.0 * pad).ceil() as u32).clamp(1, MAX_SIDE));
     let Some(mut local) = Pixmap::new(lw, lh) else { return };
     let Some(content) = Rect::from_xywh(pad, pad, bw.min(lw as f32 - 2.0 * pad).max(0.5), bh.min(lh as f32 - 2.0 * pad).max(0.5)) else { return };
@@ -211,11 +252,13 @@ fn draw_obj(pix: &mut PixmapMut, fonts: &mut Fonts, o: &Obj, (ax, ay, aw, ah): (
     // Mirrored about its middle; words are not (as PowerPoint keeps them readable).
     let words = matches!(o.kind, ObjKind::Text { .. } | ObjKind::Table { .. });
     let (fx, fy) = if words { (1.0, 1.0) } else { (if o.flip_h { -1.0 } else { 1.0 }, if o.flip_v { -1.0 } else { 1.0 }) };
-    let place = Transform::from_translate(cx, cy).pre_rotate(o.rotation).pre_scale(fx, fy).pre_translate(-(lw as f32) / 2.0, -(lh as f32) / 2.0);
+    let place = Transform::from_translate(cx, cy).pre_rotate(o.rotation).pre_scale(fx / k, fy / k).pre_translate(-(lw as f32) / 2.0, -(lh as f32) / 2.0);
     let opacity = f32::from(o.opacity.min(100)) / 100.0;
     if let Some(sh) = &o.look.shadow && sh.opacity > 0 {
-        if let Some((shadow, reach)) = shadow_of(&local, &sh.color, sh.blur * sc) {
-            let at = place.pre_translate(-(reach as f32), -(reach as f32)).post_translate(sh.dx * sc, sh.dy * sc);
+        // A file's blur is kept in range: a huge one would need a shadow picture far too big to hold.
+        let spread = if sh.blur.is_finite() { sh.blur.clamp(0.0, SHADOW_BLUR_MAX) } else { 0.0 };
+        if let Some((shadow, reach)) = shadow_of(&local, &sh.color, spread * sc) {
+            let at = place.pre_translate(-(reach as f32), -(reach as f32)).post_translate(sh.dx * slide_sc, sh.dy * slide_sc);
             let paint = PixmapPaint { opacity: opacity * f32::from(sh.opacity.min(100)) / 100.0, quality: FilterQuality::Bilinear, ..PixmapPaint::default() };
             pix.draw_pixmap(0, 0, shadow.as_ref(), &paint, at, None);
         }
@@ -223,6 +266,9 @@ fn draw_obj(pix: &mut PixmapMut, fonts: &mut Fonts, o: &Obj, (ax, ay, aw, ah): (
     let paint = PixmapPaint { opacity, quality: FilterQuality::Bilinear, ..PixmapPaint::default() };
     pix.draw_pixmap(0, 0, local.as_ref(), &paint, place, None);
 }
+
+/// The largest shadow blur drawn, in 1080p pixels.
+const SHADOW_BLUR_MAX: f32 = 200.0;
 
 fn label_style() -> TextStyle { TextStyle { size: 36.0, bold: true, valign: VAlign::Bottom, ..TextStyle::default() } }
 
@@ -292,7 +338,8 @@ struct Laid { buf: Buffer, before: f32, after: f32, indent: f32, height: f32, hi
 /// `paras` laid out `avail_w` wide at `k` times their size.
 fn lay_paras(fonts: &mut Fonts, paras: &[Para], st: &TextStyle, avail_w: f32, sc: f32, k: f32, theme_font: &str) -> Vec<Laid> {
     paras.iter().map(|p| {
-        let line = p.line.unwrap_or(st.line);
+        // Kept in range: a zero line height stops the text layout outright.
+        let line = match p.line.unwrap_or(st.line) { l if l.is_finite() => l.clamp(0.5, 5.0), _ => 1.0 };
         let first = p.runs.first().map_or_else(|| st.clone(), |r| r.style(st));
         let px = |size: f32| size.clamp(crate::design::SIZE_MIN, crate::design::SIZE_MAX) * sc * k;
         let base = px(first.size);
@@ -376,7 +423,8 @@ const CELL_PAD: f32 = 10.0;
 /// A table in `content`: cell fills, then words, then borders.
 fn draw_table(local: &mut Pixmap, fonts: &mut Fonts, t: &Table, content: Rect, sc: f32, theme_font: &str) {
     let (nc, nr) = (t.cols.len(), t.rows.len());
-    if nc == 0 || nr == 0 { return }
+    // A table from a file with more columns or rows than any the app makes is left out: it would take for ever.
+    if nc == 0 || nr == 0 || nc > rich::TABLE_MAX || nr > rich::TABLE_MAX { return }
     let edges = |sizes: &[f32], start: f32, len: f32| -> Vec<f32> {
         let sum: f32 = sizes.iter().map(|v| v.max(0.0)).sum::<f32>().max(f32::EPSILON);
         let mut at = start;
@@ -409,15 +457,12 @@ fn draw_table(local: &mut Pixmap, fonts: &mut Fonts, t: &Table, content: Rect, s
 }
 
 /// A picture in `content` by `fit`, cut to the box (with its rounded corners).
-fn draw_picture(local: &mut Pixmap, img: &RgbaImage, fit: Fit, content: Rect, radius: f32) {
+fn draw_picture(local: &mut Pixmap, img: &PremulPicture, fit: Fit, content: Rect, radius: f32) {
+    let img = img.image();
     let (iw, ih) = img.dimensions();
     if iw == 0 || ih == 0 { return }
-    let mut data = img.as_raw().clone();
-    for p in data.chunks_exact_mut(4) {
-        let a = u16::from(p[3]);
-        for c in &mut p[..3] { *c = ((u16::from(*c) * a + 127) / 255) as u8 }
-    }
-    let Some(src) = PixmapRef::from_bytes(&data, iw, ih) else { return };
+    // Drawn straight from the shared, already premultiplied pixels: no copy per slide.
+    let Some(src) = PixmapRef::from_bytes(img.as_raw(), iw, ih) else { return };
     let (sx, sy) = (content.width() / iw as f32, content.height() / ih as f32);
     let (sx, sy) = match fit { Fit::Stretch => (sx, sy), Fit::Fit => (sx.min(sy), sx.min(sy)), Fit::Fill => (sx.max(sy), sx.max(sy)) };
     let (dw, dh) = (iw as f32 * sx, ih as f32 * sy);
@@ -532,6 +577,26 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_table_and_a_huge_blur_draw_quickly() {
+        use crate::design::Table;
+        let n = rich::TABLE_MAX + 1;
+        let cell = crate::design::Cell { text: "x".into(), fill: Some("#ff0000".into()), ..Default::default() };
+        let t = Table { cols: vec![1.0; n], rows: vec![1.0], cells: vec![cell; n], style: TextStyle { line: 0.0, ..TextStyle::default() } };
+        let table = Obj::new(ObjKind::Table { table: t }, PctRect::new(0.0, 0.0, 50.0, 100.0));
+        let mut sh = shape(PctRect::new(60.0, 30.0, 20.0, 20.0), "#ffffff");
+        sh.look.shadow = Some(ObjShadow { blur: 1.0e9, dx: 0.0, dy: 0.0, opacity: 100, color: "#000000".into() });
+        let r = draw(&Design { objects: vec![table, sh], ..Default::default() }, (160, 90));
+        assert_eq!(at(&r, 20, 45)[3], 0, "the too-big table is left out");
+        assert_eq!(at(&r, 112, 36)[3], 255, "the shape still draws");
+    }
+
+    #[test]
+    fn a_zero_line_spacing_still_draws() {
+        let o = Obj::new(ObjKind::text("ONE\nTWO", TextStyle { line: 0.0, ..TextStyle::default() }), PctRect::new(0.0, 0.0, 100.0, 100.0));
+        draw(&Design { objects: vec![o], ..Default::default() }, (160, 90));
+    }
+
+    #[test]
     fn pictures_fill_their_box_and_missing_ones_are_left_out() {
         let o = Obj::new(ObjKind::Picture { asset: "p.png".into(), fit: Fit::Fill }, PctRect::new(0.0, 0.0, 50.0, 100.0));
         let d = Design { objects: vec![o], ..Default::default() };
@@ -542,6 +607,19 @@ mod tests {
         assert_eq!(at(&draw(&d, (160, 90)), 5, 85)[3], 0, "a picture that can't be read draws nothing");
     }
 
+    /// A see-through picture is premultiplied exactly once, whether it comes straight or already premultiplied.
+    #[test]
+    fn a_half_clear_picture_is_premultiplied_once() {
+        let o = Obj::new(ObjKind::Picture { asset: "p.png".into(), fit: Fit::Stretch }, PctRect::new(0.0, 0.0, 100.0, 100.0));
+        let d = Design { objects: vec![o], ..Default::default() };
+        let half_red = RgbaImage::from_pixel(10, 10, image::Rgba([255, 0, 0, 128]));
+        let straight = render_design(&mut Fonts::bundled_only(), &d, "", (160, 90), &mut |_| Some(half_red.clone()));
+        assert_eq!(at(&straight, 80, 45), [128, 0, 0, 128]);
+        let kept = PremulPicture::from_straight(half_red.clone());
+        let premul = render_design_premul(&mut Fonts::bundled_only(), &d, "", (160, 90), &mut |_| Some(kept.clone()));
+        assert_eq!(at(&premul, 80, 45), [128, 0, 0, 128]);
+    }
+
     #[test]
     fn a_4_by_3_screen_shows_the_slide_letterboxed() {
         assert_eq!(slide_area((1024, 768)), (0.0, 96.0, 1024.0, 576.0));
@@ -549,6 +627,17 @@ mod tests {
         let r = draw(&d, (64, 48));
         assert_eq!(at(&r, 32, 2)[3], 0);
         assert_eq!(at(&r, 32, 24)[3], 255);
+    }
+
+    /// An object wider than MAX_SIDE pixels (150 % of a 4K slide is 5760 px) keeps its full size. It used to be
+    /// drawn only 4096 px wide about its middle (2880 px), leaving the slide's left edge empty.
+    #[test]
+    fn an_object_wider_than_the_largest_picture_keeps_its_size() {
+        let d = Design { objects: vec![shape(PctRect::new(0.0, 25.0, 150.0, 50.0), "#ff0000")], ..Default::default() };
+        let r = draw(&d, (3840, 2160));
+        assert_eq!(at(&r, 20, 1080), [255, 0, 0, 255], "the left edge is covered");
+        assert_eq!(at(&r, 3820, 1080), [255, 0, 0, 255], "so is the right");
+        assert_eq!(at(&r, 1920, 400)[3], 0, "and its height is still half the slide");
     }
 
     #[test]

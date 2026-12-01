@@ -33,7 +33,10 @@ const PART_DRAG: &str = "part:";
 /// The open editor: which song, what Save does, the preview's timer and pictures.
 struct EditorCtx {
     op: Weak<Operator>,
-    song_id: Option<Uuid>,
+    /// The library song; a new one's id once its first Save is kept, so another Save updates it, not a copy.
+    song_id: Cell<Option<Uuid>>,
+    /// Save is on its way: a second click waits for it (a double click made two copies of a new song).
+    saving: Cell<bool>,
     /// The library title when it opened, for "Delete “T” from the library?".
     saved_title: String,
     add_after: bool,
@@ -104,7 +107,7 @@ pub(crate) fn open_song_editor_at(op: &Rc<Operator>, song_id: Option<Uuid>, add_
     st.set_arr_selected(-1);
     let thumbs = if op.ops().is_inline() { Thumbs::inline(op.app().store.root.clone()) } else { Thumbs::new(op.app().store.root.clone()) };
     let ctx = Rc::new(EditorCtx {
-        op: Rc::downgrade(op), song_id, saved_title: s.title, add_after, timer: Timer::default(), thumbs,
+        op: Rc::downgrade(op), song_id: Cell::new(song_id), saving: Cell::new(false), saved_title: s.title, add_after, timer: Timer::default(), thumbs,
         previews: Rc::default(), generation: Rc::default(),
     });
     st.set_previews(ModelRc::from(ctx.previews.clone()));
@@ -210,7 +213,7 @@ fn show_key(st: &SongEditorState, song: &Song) {
 /// `draw()` (`operator.js:667-684`): the section buttons, the Order warning and the preview, from the core's slides.
 fn draw(op: &Operator, ctx: &EditorCtx) {
     let st = op.ui.global::<SongEditorState>();
-    let song = song_from_fields(&st, ctx.song_id, false);
+    let song = song_from_fields(&st, ctx.song_id.get(), false);
     let mut labels: Vec<SharedString> = Vec::new();
     for s in parse_sections(&song.lyrics) {
         if !labels.iter().any(|l| l == s.label.as_str()) { labels.push(s.label.into()) }
@@ -339,21 +342,33 @@ pub fn insert_section(text: &str, caret: usize, kind: usize) -> (String, usize) 
 #[derive(Deserialize)]
 struct Saved { id: Uuid }
 
+/// A Save on its way. Dropped once its answer is handled, or never comes (also after an error, to try again):
+/// Save works again.
+struct Saving(Weak<EditorCtx>);
+
+impl Drop for Saving {
+    fn drop(&mut self) { if let Some(c) = self.0.upgrade() { c.saving.set(false) } }
+}
+
 /// Save (`operator.js:697-704`): every field trimmed except the lyrics, `song/save`, then add it to the service
 /// (Save and add to service) or the toast "Song saved", and close. A refusal is an error toast and the editor stays.
 /// `show_now` (Save and show now, FEAT-4): once saved, Update screen for the live item.
-fn save(op: &Rc<Operator>, ctx: &EditorCtx, show_now: bool) {
-    let song = song_from_fields(&op.ui.global::<SongEditorState>(), ctx.song_id, true);
+fn save(op: &Rc<Operator>, ctx: &Rc<EditorCtx>, show_now: bool) {
+    if ctx.saving.replace(true) { return }
+    let song = song_from_fields(&op.ui.global::<SongEditorState>(), ctx.song_id.get(), true);
     let add_after = ctx.add_after;
-    let me = Rc::downgrade(op);
+    let (me, busy) = (Rc::downgrade(op), Saving(Rc::downgrade(ctx)));
     op.ops().call::<Saved>("song/save", serde_json::to_value(&song).unwrap_or_default(), move |r| {
         let Some(op) = me.upgrade() else { return };
         let Saved { id } = match r { Ok(s) => s, Err(e) => return op.toast(e, true) };
+        // Kept: if the editor stays open (adding to the service failed), Save again updates this song.
+        if let Some(c) = busy.0.upgrade() { c.song_id.set(Some(id)) }
         if show_now {
             refresh_live(&op);
             op.close_dialog();
         } else if add_after {
-            add_item_then(&op, json!({ "kind": "song", "song_id": id }), false, |op, _| op.close_dialog());
+            // Still busy until the song is in the service, so a second click cannot add it twice.
+            add_item_then(&op, json!({ "kind": "song", "song_id": id }), false, move |op, _| { drop(busy); op.close_dialog() });
         } else {
             op.toast(tr::song_saved(), false);
             op.close_dialog();
@@ -375,7 +390,7 @@ pub fn refresh_live(op: &Rc<Operator>) {
 
 /// Delete song (`operator.js:706`): asks first; `song/delete` refuses a song still in a service.
 fn delete(op: &Rc<Operator>, ctx: &EditorCtx) {
-    let Some(id) = ctx.song_id else { return };
+    let Some(id) = ctx.song_id.get() else { return };
     let me = Rc::downgrade(op);
     confirm(op, &tr::delete_from_library(&ctx.saved_title), &tr::ok(), &tr::cancel(), true, move |yes| {
         let Some(op) = me.upgrade().filter(|_| yes) else { return };
@@ -420,7 +435,7 @@ fn wire(op: &Rc<Operator>, ctx: &Rc<EditorCtx>) {
     st.on_preview_clicked(move |i| {
         let Some(op) = c.op.upgrade() else { return 0 };
         let st = op.ui.global::<SongEditorState>();
-        let song = song_from_fields(&st, c.song_id, false);
+        let song = song_from_fields(&st, c.song_id.get(), false);
         let Some(settings) = op.state.borrow().snap.as_ref().map(|s| s.settings.clone()) else { return 0 };
         let caret = usize::try_from(i).ok().and_then(|i| song_slides(&song, &settings).into_iter().nth(i)?.section).and_then(|r| {
             let doc = crate::song_edit::Doc::read(&song.lyrics);
@@ -448,7 +463,7 @@ fn wire(op: &Rc<Operator>, ctx: &Rc<EditorCtx>) {
     let c = ctx.clone();
     st.on_key_changed(move || if let Some(op) = c.op.upgrade() {
         let st = op.ui.global::<SongEditorState>();
-        show_key(&st, &song_from_fields(&st, c.song_id, true));
+        show_key(&st, &song_from_fields(&st, c.song_id.get(), true));
     });
     let c = ctx.clone();
     st.on_label_slide(move |caret, i| {

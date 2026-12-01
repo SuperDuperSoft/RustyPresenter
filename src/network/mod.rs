@@ -18,7 +18,8 @@ pub mod strings;
 
 use axum::http::{HeaderMap, header};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Instant};
+use crate::app::App;
+use std::{collections::HashMap, net::IpAddr, sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
 /// The request comes from a page of this app (or from no page): over http, or the secure pages (`https`), which
 /// the phone's camera and microphone need. A page elsewhere may not act with this phone's sign-in.
@@ -84,6 +85,14 @@ pub struct NetState {
     /// heard from a phone.
     pub(crate) links: Mutex<[Option<phone_link::Link>; 2]>,
     pub(crate) seen: Mutex<[Option<phone_link::Seen>; 2]>,
+    /// Stage view event streams open now, by address (`stage_view::events`).
+    pub(crate) stage_streams: Mutex<HashMap<IpAddr, usize>>,
+    /// The phone whose sound the stream takes now, and when it last sent (`phone_mic`): one at a time.
+    pub(crate) mic_sender: Mutex<Option<(String, Instant)>>,
+    /// Set by `follow_lan`: the network address is looked up again now and then instead of kept from start.
+    lan_follows: AtomicBool,
+    /// The remote's address as last looked up, and when (`lan_url`).
+    lan: Mutex<Option<(Instant, Option<String>)>>,
 }
 
 impl NetState {
@@ -92,10 +101,32 @@ impl NetState {
         let mut t = self.tries.lock().unwrap();
         let now = Instant::now();
         if t.get(&ip).is_some_and(|at| now.duration_since(*at).as_millis() < 1000) { return false }
-        if t.len() > 256 { t.clear() }
+        // Many addresses: only the recent ones matter. Clearing them all let a guesser with 257 addresses wipe out
+        // its own waits.
+        if t.len() > 256 { t.retain(|_, at| now.duration_since(*at).as_millis() < 1000) }
         t.insert(ip, now);
         true
     }
+}
+
+/// How long a looked-up network address is used before it is looked up again.
+const LAN_FRESH: Duration = Duration::from_secs(5);
+
+/// From now on `lan_url` looks the computer's network address up again every few seconds, instead of keeping the
+/// one it had when the app started: the app may start before the Wi-Fi is up, or the router may hand out another
+/// address mid-morning, and the phones' QR codes and addresses must follow. The app calls it once at start.
+pub fn follow_lan(app: &App) { app.net.lan_follows.store(true, Ordering::Relaxed) }
+
+/// The remote's address as phones reach it (`http://192.168.1.20:4318/remote`), None while this computer is on no
+/// network. Until `follow_lan` is called (in tests), the address the app was made with.
+pub fn lan_url(app: &App) -> Option<String> {
+    if !app.net.lan_follows.load(Ordering::Relaxed) { return app.lan_url.clone() }
+    let mut lan = app.net.lan.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, url)) = lan.as_ref() && at.elapsed() < LAN_FRESH { return url.clone() }
+    // Quick: no packet is sent, the computer only picks the address it would send from.
+    let url = https::lan_ip().map(|ip| format!("http://{ip}:{}/remote", app.port));
+    *lan = Some((Instant::now(), url.clone()));
+    url
 }
 
 #[cfg(test)]
@@ -121,5 +152,26 @@ mod tests {
         assert!(s.may_try(a));
         assert!(!s.may_try(a));
         assert!(s.may_try(b));
+    }
+
+    /// S27: many other addresses trying do not wipe out one address's wait.
+    #[test]
+    fn many_addresses_do_not_wipe_out_a_wait() {
+        let s = NetState::default();
+        let guesser: IpAddr = "10.0.0.1".parse().unwrap();
+        assert!(s.may_try(guesser));
+        for i in 0..300u32 { s.may_try(IpAddr::from((0x0a01_0000u32 + i).to_be_bytes())); }
+        assert!(!s.may_try(guesser), "still within its second");
+    }
+
+    /// B25: tests (and an app not told to follow the network) keep the address the app was made with.
+    #[test]
+    fn the_address_is_the_one_the_app_was_made_with_until_it_follows_the_network() {
+        let app = crate::app::test_app();
+        assert_eq!(lan_url(&app), app.lan_url);
+        follow_lan(&app);
+        let first = lan_url(&app);
+        assert!(first.as_deref().is_none_or(|u| u.starts_with("http://") && u.ends_with(&format!(":{}/remote", app.port))), "{first:?}");
+        assert_eq!(lan_url(&app), first, "looked up again only every few seconds");
     }
 }

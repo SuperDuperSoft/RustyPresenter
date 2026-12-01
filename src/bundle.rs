@@ -25,6 +25,8 @@ const CONTENTS: &str = "bundle.json";
 const ASSETS: &str = "assets/";
 /// The most of `bundle.json` that is read. A service's words come nowhere near it.
 const MAX_CONTENTS: u64 = 64 << 20;
+/// What opening a service file leaves free on the drive, so saving, backups and recordings keep working (S24).
+const KEEP_FREE: u64 = 500 << 20;
 
 /// `bundle.json`: the service, and the library entries it uses.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -220,6 +222,12 @@ pub fn read(store: &Store, path: &Path, cancel: &CancellationToken, progress: &d
         let size = zip.by_name(&format!("{ASSETS}{id}")).map_err(|_| strings::damaged())?.size();
         sizes.insert(id, size);
     }
+    // S24: a file that would unpack to more than the drive can hold is refused before anything is written. A
+    // system that won't say how much is free lets it go ahead.
+    let need = sizes.values().fold(0u64, |n, s| n.saturating_add(*s));
+    if need > 0 && crate::platform::disk::free_space(&store.root).is_some_and(|free| free < need.saturating_add(KEEP_FREE)) {
+        return Err(crate::tr!("There is not enough room on this computer's drive to open that service file."));
+    }
     let stage = store.tmp().join(format!("bundle-{}", Uuid::new_v4()));
     fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
     let r = unpack(store, &mut zip, &sizes, &stage, cancel, progress);
@@ -237,14 +245,19 @@ fn read_contents(zip: &mut ZipArchive<fs::File>) -> Result<Contents, String> {
 }
 
 fn unpack(store: &Store, zip: &mut ZipArchive<fs::File>, sizes: &BTreeMap<AssetId, u64>, stage: &Path, cancel: &CancellationToken, progress: &dyn Fn(u8)) -> Result<(), String> {
-    let total: u64 = sizes.values().sum();
-    let mut done = 0;
-    for id in sizes.keys() {
+    let total = sizes.values().fold(0u64, |n, s| n.saturating_add(*s));
+    let mut done = 0u64;
+    for (id, &size) in sizes {
         let mut entry = zip.by_name(&format!("{ASSETS}{id}")).map_err(|_| strings::damaged())?;
         let mut out = fs::File::create(stage.join(id)).map_err(|e| e.to_string())?;
         let mut hasher = Sha256::new();
-        copy(&mut entry, &mut out, cancel, &mut |b| { hasher.update(b); done += b.len() as u64; progress(percent(done, total)) })
+        // S24: never more than the size the file gave (checked against the free space in `read`): a file whose
+        // entry grows past it is damaged.
+        let mut got = 0u64;
+        let mut limited = (&mut entry).take(size.saturating_add(1));
+        copy(&mut limited, &mut out, cancel, &mut |b| { hasher.update(b); got += b.len() as u64; done = done.saturating_add(b.len() as u64); progress(percent(done, total)) })
             .map_err(|e| if e == CANCELLED { e } else { strings::damaged() })?;
+        if got > size { return Err(strings::damaged()) }
         let (hash, _) = id.split_once('.').unwrap_or_default();
         if hex(&hasher.finalize()) != hash { return Err(strings::damaged().into()) }
         out.sync_all().map_err(|e| e.to_string())?;
@@ -279,6 +292,9 @@ pub fn merge(data: &mut Data, contents: Contents) -> Opened {
     let mut theme_ids: HashMap<Uuid, Uuid> = HashMap::new();
     for mut t in themes {
         let old = t.id;
+        // Made safe as loading data.json does, before the "already here" check, so a theme still matches its twin.
+        clamp_incoming(&mut t.style);
+        safe_background(&mut t.background, data);
         if let Some(have) = data.themes.iter().find(|x| x.style == t.style && x.background == t.background && x.name == t.name) {
             theme_ids.insert(old, have.id);
             continue;
@@ -323,9 +339,15 @@ pub fn merge(data: &mut Data, contents: Contents) -> Opened {
     for item in &mut service.items {
         item.id = Uuid::new_v4();
         themed(&mut item.theme);
+        safe_background(&mut item.background, data);
         match &mut item.kind {
             ItemKind::Song { song_id: id, .. } | ItemKind::Media { media_id: id, .. } | ItemKind::Deck { deck_id: id } => mapped(id),
-            ItemKind::Scripture { .. } | ItemKind::Text { .. } | ItemKind::Design { .. } | ItemKind::Blank { .. } | ItemKind::Header { .. } => {}
+            // S6/S23: designed slides made safe to draw now, as loading data.json does, not only at the next start.
+            ItemKind::Design { slides, .. } => {
+                slides.truncate(crate::design::MAX_SLIDES);
+                for d in slides { d.sanitise(); }
+            }
+            ItemKind::Scripture { .. } | ItemKind::Text { .. } | ItemKind::Blank { .. } | ItemKind::Header { .. } => {}
         }
     }
     service.id = Uuid::new_v4();
@@ -334,6 +356,38 @@ pub fn merge(data: &mut Data, contents: Contents) -> Opened {
     data.current_service = Some(service.id);
     data.services.push(service);
     opened
+}
+
+/// S13: an incoming theme's style brought into range, as saving a theme does, but a text size of 0 is kept: it
+/// means "use the default size", and `clamp_style` alone would make it 24.
+pub fn clamp_incoming(style: &mut crate::theme::Theme) {
+    let (size, scripture) = (style.size, style.scripture_size);
+    crate::theme::clamp_style(style);
+    if size == 0 { style.size = 0 }
+    if scripture == 0 { style.scripture_size = 0 }
+}
+
+/// S5: whether a camera background from a file made elsewhere may be kept. A plain device name only ever opens a
+/// camera; a full capture address (`av://…`) could put this computer's screen on the audience screen or open any file,
+/// and on a Mac "Capture screen" is the screen. One this computer already uses is kept, so the church's own file opens
+/// as it was made.
+pub fn camera_ok(device: &str, data: &Data) -> bool {
+    let d = device.trim().to_lowercase();
+    if !d.starts_with("av://") && !d.starts_with("capture screen") { return true }
+    let here = |b: &Background| matches!(b, Background::Camera { device: have, .. } if have == device);
+    let items = data.services.iter().flat_map(|s| &s.items).chain(data.templates.iter().flat_map(|t| &t.items));
+    here(&data.settings.background)
+        || data.backgrounds.iter().any(|e| here(&e.background))
+        || data.themes.iter().filter_map(|t| t.background.as_ref()).any(here)
+        || items.filter_map(|i| i.background.as_ref()).any(here)
+}
+
+/// Takes out a camera background `camera_ok` refuses: the item or theme then uses its theme's or the default one.
+/// True when it did.
+pub fn safe_background(bg: &mut Option<Background>, data: &Data) -> bool {
+    let refused = matches!(&*bg, Some(Background::Camera { device, .. }) if !camera_ok(device, data));
+    if refused { *bg = None }
+    refused
 }
 
 /// The fonts in `fonts` this computer lacks, by `has`.

@@ -388,6 +388,9 @@ function renderAuto() {
   }));
 }
 // N13: the walk-in music, playing apart from the slides.
+// The volume slider sends one request at a time, always the newest position: a drag makes dozens of
+// input events, and separate requests could arrive out of order and leave the music at an earlier position.
+let volBusy = false, volNext = null;
 function renderMusic() {
   const m = V.music;
   $('musicHead').style.display = m ? '' : 'none';
@@ -398,7 +401,8 @@ function renderMusic() {
   $('musicTime').textContent = m.state === 'stopped' ? '' : t('{time} left', { time: clock(m.left_ms) });
   $('musicPlay').textContent = playing ? '❚❚ ' + t('Pause') : '▶ ' + t('Play');
   $('musicNext').disabled = $('musicStop').disabled = m.state === 'stopped';
-  if (document.activeElement !== $('musicVol')) $('musicVol').value = m.volume;
+  // Not while the slider is being moved or a change is still on its way (some phones do not focus a slider on touch).
+  if (document.activeElement !== $('musicVol') && !volBusy && volNext === null) $('musicVol').value = m.volume;
 }
 const clock = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 async function music(op, body = {}) {
@@ -412,7 +416,19 @@ async function music(op, body = {}) {
 $('musicPlay').onclick = () => music('toggle');
 $('musicNext').onclick = () => music('next');
 $('musicStop').onclick = () => music('stop');
-$('musicVol').oninput = e => music('volume', { volume: Number(e.target.value) });
+async function pumpVol() {
+  volBusy = true;
+  try {
+    while (volNext !== null) {
+      const v = volNext; volNext = null;
+      await music('volume', { volume: v });
+    }
+  } finally { volBusy = false; }
+}
+$('musicVol').oninput = $('musicVol').onchange = e => {
+  volNext = Number(e.target.value);
+  if (!volBusy) pumpVol();
+};
 
 function askMessage(m) {
   ask(m.name, m.fields, t('Show'), vals => send('show_message', { template: m.id, values: vals, seen_clear: V.clear_epoch }));

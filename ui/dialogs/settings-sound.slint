@@ -130,6 +130,7 @@ export component StreamSoundPage inherits VerticalLayout {
         stream-sound := Select {
             options: SettingsDlg.stream-sound-labels;
             index <=> SettingsDlg.stream-sound-index;
+            changed(i) => { SettingsDlg.stream-listen-check(); }
         }
         if SettingsDlg.stream-sound-note != "": Hint { text: SettingsDlg.stream-sound-note; }
     }
@@ -140,7 +141,9 @@ export component StreamSoundPage inherits VerticalLayout {
         stream-listen := Select {
             options: SettingsDlg.stream-listen-labels;
             index <=> SettingsDlg.stream-listen-index;
+            changed(i) => { SettingsDlg.stream-listen-check(); }
         }
+        if SettingsDlg.stream-listen-echo != "": Hint { text: SettingsDlg.stream-listen-echo; color: Theme.danger-text; }
     }
     if SettingsDlg.advanced: VerticalLayout {
         delay-row := SetRow {

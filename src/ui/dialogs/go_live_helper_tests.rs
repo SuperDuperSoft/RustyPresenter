@@ -64,3 +64,15 @@ fn another_server_needs_its_address() {
     let custom = p.stream.iter().find(|d| d.id == stream::built_in_id(3)).unwrap();
     assert_eq!((custom.on, custom.url.as_str()), (true, "rtmp://live.example.org/app"));
 }
+
+#[test]
+fn a_test_stream_that_does_not_start_leaves_nothing_for_the_next_go_live() {
+    // Not set up: nothing starts. The test's mark must not stay, or the next real Go Live would stop by itself.
+    let app = test_app();
+    let op = open_window(&app);
+    refresh(&op);
+    open(&op);
+    op.ui.global::<GoLiveHelperDlg>().invoke_test_stream();
+    assert!(!op.is_recording());
+    assert!(!take_test_pending(), "nothing left pending");
+}

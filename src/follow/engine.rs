@@ -478,6 +478,9 @@ impl Engine {
             // Not looking, but the ear goes on. The rules are told the place and when it was heard: by the time
             // they look again it is as old as it is, and a place heard long before moves nothing then.
             run.rules.missed(now, sung, &run.pos, voice);
+            // The practice clock needs words heard while looking: one counted before a Hold (a video, a stall in
+            // the sound) would flip the slide the moment it ends, with nothing sung since. The tempo is kept.
+            run.clock.reset();
             return;
         }
 
@@ -578,6 +581,8 @@ impl Run {
         self.aligner.seat_anywhere();
         self.pos = self.aligner.position().clone();
         self.relock = 0;
+        // What the clock counted came before the break in the sound: void, as the place is.
+        self.clock.reset();
         let blanked = self.rules.blanked();
         self.rules.reset();
         self.rules.set_blanked(blanked);

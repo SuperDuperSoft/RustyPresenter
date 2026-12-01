@@ -29,6 +29,10 @@ pub const MAX_SECS: f64 = 4.0 * 3600.0;
 /// No sound for this long (the input was changed, or stopped for a while): the gap is kept as silence, so the
 /// sound and the lines stay in step.
 const GAP_S: f64 = 0.5;
+/// A break in the sound longer than this (the tape was left on when the input went away, and it came back hours
+/// or days later) is not written out as silence: the tape ends there instead. Filling it would write gigabytes
+/// of zeros on the sound's own thread while the screen waits for the tape.
+const MAX_GAP_S: f64 = 30.0 * 60.0;
 /// The sound file's sizes are written again this often, so a tape cut off (power, a crash) still plays.
 const PATCH_SAMPLES: u64 = 2 * RATE as u64;
 const HEADER: u64 = 44;
@@ -143,16 +147,21 @@ impl Open {
         self.patched = self.samples;
     }
 
-    fn sound(&mut self, pcm: &[i16], at: f64, events: &[FollowEvent]) {
+    /// Keeps a frame of sound and what was made of it. True when the tape is over: the break before this frame
+    /// was too long to keep (`MAX_GAP_S`, or past `MAX_SECS`), and nothing of it was written.
+    fn sound(&mut self, pcm: &[i16], at: f64, events: &[FollowEvent]) -> bool {
         let now = Instant::now();
         let frame = pcm.len() as f64 / RATE as f64;
-        match self.last_frame {
-            None => self.silence(self.started.elapsed().as_secs_f64() - frame),
+        let fill = match self.last_frame {
+            None => self.started.elapsed().as_secs_f64() - frame,
             Some(t) => {
                 let gap = now.duration_since(t).as_secs_f64();
-                if gap > GAP_S { self.silence(gap - frame) }
+                if gap > GAP_S { gap - frame } else { 0.0 }
             }
-        }
+        };
+        let left = MAX_SECS - self.samples as f64 / RATE as f64;
+        if fill > MAX_GAP_S || fill >= left { return true }
+        if fill > 0.0 { self.silence(fill) }
         let before = self.samples as f64 / RATE as f64;
         self.offset = before - at;
         let mut bytes = Vec::with_capacity(pcm.len() * 2);
@@ -176,6 +185,7 @@ impl Open {
             }
         }
         if self.samples - self.patched >= PATCH_SAMPLES { self.patch() }
+        false
     }
 
     fn screen(&mut self, s: &Screen) {
@@ -259,8 +269,8 @@ impl Tap for Tape {
         if !self.on() { return }
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let Some(o) = open.as_mut() else { return };
-        o.sound(pcm, at, events);
-        let full = o.samples as f64 / RATE as f64 >= MAX_SECS;
+        let over = o.sound(pcm, at, events);
+        let full = over || o.samples as f64 / RATE as f64 >= MAX_SECS;
         drop(open);
         if full { self.stop(); }
     }

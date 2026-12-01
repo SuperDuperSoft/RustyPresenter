@@ -146,7 +146,15 @@ fn take(op: &Operator, settings: bool) -> Option<Ask> {
 
 /// The Settings window closed: its questions go unanswered (as Cancel would, without running anything).
 pub(crate) fn clear_settings(op: &Operator) {
-    op.state.borrow_mut().dialogs.asks.retain(|a| !a.in_settings);
+    // Take the questions out first and drop them with no borrow held: an unanswered import question owns its
+    // "Importing…" rows and job card, whose Drop redraws from `op.state` (a drop inside the borrow would panic).
+    let gone: Vec<Ask> = {
+        let mut st = op.state.borrow_mut();
+        let (keep, gone): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut st.dialogs.asks).into_iter().partition(|a| !a.in_settings);
+        st.dialogs.asks = keep;
+        gone
+    };
+    drop(gone);
     count(op);
     show_top(op);
 }

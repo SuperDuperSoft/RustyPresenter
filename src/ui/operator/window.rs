@@ -65,6 +65,8 @@ pub(crate) struct OpState {
     pub(super) armed: Option<Uuid>,
     /// Verses per slide picked in the Bible box or Add → Bible this session; `None` follows Settings.
     pub(crate) bible_per_slide: Option<u8>,
+    /// The reference the Bible box is looking up and adding right now, so a second Enter on it adds it once.
+    pub(super) bible_busy: Option<String>,
     /// The open dialog, and how many confirm/prompt overlays are up; either one blocks the operator keys.
     pub(crate) dialog: Option<DialogKind>,
     pub(crate) asks: usize,

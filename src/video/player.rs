@@ -128,18 +128,44 @@ impl RawFrame {
 
     /// RGB at `max_w` pixels wide or less (0: any width), keeping the shape. Never enlarges.
     pub(crate) fn to_rgb(&self, max_w: u32) -> Option<image::RgbImage> {
-        let mut rgb = Vec::with_capacity(self.w as usize * self.h as usize * 3);
-        for row in self.bgrx.chunks_exact(self.stride) {
-            for px in row[..self.w as usize * 4].chunks_exact(4) {
-                rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+        if max_w == 0 || self.w <= max_w {
+            let mut rgb = Vec::with_capacity(self.w as usize * self.h as usize * 3);
+            for row in self.bgrx.chunks_exact(self.stride) {
+                for px in row[..self.w as usize * 4].chunks_exact(4) {
+                    rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                }
+            }
+            return image::RgbImage::from_raw(self.w, self.h, rgb);
+        }
+        // Shrinks while converting: each preview pixel is the average of the block of frame pixels it covers.
+        // The live preview asks for this four times a second, so no full-size copy is made first.
+        let (sw, sh) = (self.w as usize, self.h as usize);
+        let tw = max_w as usize;
+        let th = (self.h as u64 * max_w as u64 / self.w as u64).max(1) as usize;
+        let span = |i: usize, src: usize, dst: usize| (i * src / dst, ((i + 1) * src / dst).max(i * src / dst + 1).min(src));
+        let cols: Vec<(usize, usize)> = (0..tw).map(|x| span(x, sw, tw)).collect();
+        let mut sums = vec![[0u64; 3]; tw];
+        let mut rgb = Vec::with_capacity(tw * th * 3);
+        for y in 0..th {
+            let (y0, y1) = span(y, sh, th);
+            sums.iter_mut().for_each(|s| *s = [0; 3]);
+            for sy in y0..y1 {
+                // `from_node` made sure every row is there and at least `w * 4` bytes long.
+                let row = &self.bgrx[sy * self.stride..sy * self.stride + sw * 4];
+                for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
+                    for px in row[x0 * 4..x1 * 4].chunks_exact(4) {
+                        sum[0] += px[2] as u64;
+                        sum[1] += px[1] as u64;
+                        sum[2] += px[0] as u64;
+                    }
+                }
+            }
+            for (sum, &(x0, x1)) in sums.iter().zip(&cols) {
+                let n = ((x1 - x0) * (y1 - y0)) as u64;
+                rgb.extend(sum.iter().map(|&v| ((v + n / 2) / n) as u8));
             }
         }
-        let img = image::RgbImage::from_raw(self.w, self.h, rgb)?;
-        if max_w == 0 || self.w <= max_w {
-            return Some(img);
-        }
-        let h = (self.h as u64 * max_w as u64 / self.w as u64).max(1) as u32;
-        Some(image::imageops::resize(&img, max_w, h, image::imageops::FilterType::Triangle))
+        image::RgbImage::from_raw(tw as u32, th as u32, rgb)
     }
 }
 
@@ -221,11 +247,7 @@ impl FrameGrabber {
         let frame = rx.recv_timeout(GRAB_TIMEOUT).ok().flatten();
         drop(core);
         let img = frame?.to_rgb(max_w)?;
-        let mut pb = SharedPixelBuffer::<Rgb8Pixel>::new(img.width(), img.height());
-        for (d, s) in pb.make_mut_slice().iter_mut().zip(img.as_raw().chunks_exact(3)) {
-            *d = Rgb8Pixel { r: s[0], g: s[1], b: s[2] };
-        }
-        Some(pb)
+        Some(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(img.as_raw(), img.width(), img.height()))
     }
 }
 
@@ -303,7 +325,9 @@ impl Player {
         // Dropping `core` on an early return destroys the handle.
         let core = Arc::new(Core { mpv: mpv.clone(), h, grabs: Grabs::default() });
         let lp = |on: bool| if on { "inf" } else { "no" };
-        let mut set = vec![("vo", opts.vo), ("hwdec", "auto-safe"), ("idle", "yes"), ("input-default-bindings", "no"), ("terminal", "no"), ("keep-open-pause", "no")];
+        // `access-references=no`: a media file that is really a playlist or EDL (mpv knows them by their
+        // content, not their name) must not make the player open other files or web addresses.
+        let mut set = vec![("vo", opts.vo), ("hwdec", "auto-safe"), ("idle", "yes"), ("input-default-bindings", "no"), ("terminal", "no"), ("keep-open-pause", "no"), ("access-references", "no")];
         if !opts.ao.is_empty() {
             set.push(("ao", opts.ao));
         }
@@ -926,6 +950,17 @@ mod tests {
         let img = f.to_rgb(480).unwrap();
         assert_eq!((img.width(), img.height()), (480, 270));
         assert_eq!(img.get_pixel(240, 135).0, [200, 200, 200]);
+    }
+
+    #[test]
+    fn shrinking_averages_each_block_and_skips_row_padding() {
+        // 4x2 frame, 8 bytes of padding (99) per row, shrunk to 2 wide: each output pixel averages a 2x2 block.
+        let row = |a: u8, b: u8| [[a, a + 1, a + 2, 0], [b, b + 1, b + 2, 0], [100, 100, 100, 0], [200, 200, 200, 0], [99; 4], [99; 4]].concat();
+        let f = raw(4, 2, 24, [row(0, 10), row(20, 30)].concat());
+        let img = f.to_rgb(2).unwrap();
+        assert_eq!((img.width(), img.height()), (2, 1));
+        // Blue 0, 10, 20, 30 averages to 15, green to 16, red to 17; out in RGB order.
+        assert_eq!(img.into_raw(), [17, 16, 15, 150, 150, 150]);
     }
 
     #[test]

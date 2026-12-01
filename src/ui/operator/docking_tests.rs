@@ -122,6 +122,23 @@ fn dragging_a_divider_resizes_and_is_kept() {
 }
 
 #[test]
+fn a_drag_whose_release_never_came_is_not_carried_onto_another_divider() {
+    let app = test_app();
+    let op = open(&app);
+    refresh(&op);
+    resize(&op, (1440.0, 900.0));
+    assert!(op.dock.wins.borrow()[0].placed.dividers.len() >= 2, "Standard has several dividers");
+    // A press on the first divider that moved and never got its release.
+    op.ui.invoke_dock_bar_moved(0, 10.0);
+    assert_eq!(op.dock.bar_drag.borrow().as_ref().map(|(_, k, _, _)| *k), Some(0));
+    // The next drag, on another divider, starts afresh from the tree as it is now.
+    op.ui.invoke_dock_bar_moved(1, 10.0);
+    assert_eq!(op.dock.bar_drag.borrow().as_ref().map(|(_, k, _, _)| *k), Some(1));
+    op.ui.invoke_dock_bar_done(1);
+    assert!(op.dock.bar_drag.borrow().is_none());
+}
+
+#[test]
 fn dropping_a_panel_in_the_middle_of_another_makes_tabs() {
     let app = test_app();
     let op = open(&app);

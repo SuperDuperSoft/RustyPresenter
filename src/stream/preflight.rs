@@ -76,11 +76,15 @@ pub fn judge(wanted: &Wanted, cameras: &[Input], inputs: &[Input], ndi: bool, se
             if !ndi { out.push(Missing::NoNdi { n, label }) }
             continue;
         }
+        // A phone camera is in no list and FFmpeg cannot open it: the phone joins when it likes, often after Go
+        // Live, and the stream shows the slides until it does. Nothing to say about it here.
+        if is_phone_camera(name) { continue }
         // A camera on the network has no list to be in: it sends or it does not.
         let listed = args::is_network_camera(name) || cameras.iter().any(|c| c.name == *name);
         if !listed { out.push(Missing::CameraGone { n, label }) } else if !sent(i) { out.push(Missing::CameraSilent { n, label }) }
     }
-    if let Some(name) = &wanted.sound {
+    // The phone microphone is likewise in no list (it joins from the phone's page).
+    if let Some(name) = wanted.sound.as_ref().filter(|s| !is_phone_mic(s)) {
         let label = inputs.iter().find(|i| i.name == *name).map(|i| i.label.clone());
         match label {
             None if !inputs.is_empty() => out.push(Missing::SoundGone { name: name.clone() }),
@@ -90,6 +94,12 @@ pub fn judge(wanted: &Wanted, cameras: &[Input], inputs: &[Input], ndi: bool, se
     }
     out
 }
+
+/// A phone camera (`phone://name`), which comes over the network from the phone's page, not from FFmpeg.
+fn is_phone_camera(name: &str) -> bool { crate::stream::phone_camera::source_name(name).is_some() }
+
+/// The phone microphone, which likewise comes from the phone's page.
+fn is_phone_mic(name: &str) -> bool { name == crate::stream::phone_mic::INPUT }
 
 /// Runs one probe: true when FFmpeg got what it was asked for within `LIMIT`.
 fn probe(ffmpeg: &Path, a: &[String]) -> bool {
@@ -112,14 +122,15 @@ fn probe(ffmpeg: &Path, a: &[String]) -> bool {
 pub fn check(ffmpeg: &Path, wanted: &Wanted) -> Vec<Missing> {
     if wanted.cameras.is_empty() && wanted.sound.is_none() { return vec![] }
     let ff: PathBuf = ffmpeg.to_path_buf();
-    // Only what is not NDI is opened by FFmpeg.
+    // Only what is not NDI or a phone is opened by FFmpeg.
     let probes: Vec<std::thread::JoinHandle<bool>> = wanted.cameras.iter().map(|name| {
         let (ff, name) = (ff.clone(), name.clone());
-        std::thread::spawn(move || crate::stream::ndi::source_name(&name).is_none() && probe(&ff, &camera_probe_args(OS, &name)))
+        std::thread::spawn(move || crate::stream::ndi::source_name(&name).is_none() && !is_phone_camera(&name) && probe(&ff, &camera_probe_args(OS, &name)))
     }).collect();
-    let sound = wanted.sound.clone().map(|name| { let ff = ff.clone(); std::thread::spawn(move || probe(&ff, &sound_probe_args(OS, &name))) });
-    let cameras = if wanted.cameras.iter().any(|c| crate::stream::ndi::source_name(c).is_none() && !args::is_network_camera(c)) { crate::record::devices::cameras(ffmpeg) } else { vec![] };
-    let inputs = if wanted.sound.is_some() { crate::record::devices::inputs(ffmpeg) } else { vec![] };
+    let device_sound = wanted.sound.clone().filter(|s| !is_phone_mic(s));
+    let sound = device_sound.clone().map(|name| { let ff = ff.clone(); std::thread::spawn(move || probe(&ff, &sound_probe_args(OS, &name))) });
+    let cameras = if wanted.cameras.iter().any(|c| crate::stream::ndi::source_name(c).is_none() && !is_phone_camera(c) && !args::is_network_camera(c)) { crate::record::devices::cameras(ffmpeg) } else { vec![] };
+    let inputs = if device_sound.is_some() { crate::record::devices::inputs(ffmpeg) } else { vec![] };
     let sent: Vec<bool> = probes.into_iter().map(|p| p.join().unwrap_or(false)).collect();
     let sent_sound = sound.is_some_and(|s| s.join().unwrap_or(false));
     judge(wanted, &cameras, &inputs, crate::stream::ndi::runtime().is_some(), |i| sent.get(i).copied().unwrap_or(false), sent_sound)
@@ -151,6 +162,9 @@ mod tests {
         // No list of inputs at all (it could not be asked): not said to be gone.
         assert!(judge(&ok, &list, &[], true, |_| true, true).is_empty());
         assert!(Missing::CameraSilent { n: 1, label: "Cam A".into() }.words().contains("Camera 1 (Cam A)"));
+        // A phone camera and the phone microphone are in no list: never said to be unplugged.
+        let phone = Wanted { cameras: vec!["phone://Balcony".into()], sound: Some(crate::stream::phone_mic::INPUT.into()) };
+        assert!(judge(&phone, &list, &[input("Line In")], true, |_| false, false).is_empty());
     }
 
     #[test]

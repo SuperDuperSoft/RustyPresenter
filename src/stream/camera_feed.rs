@@ -15,6 +15,19 @@ use std::time::{Duration, Instant};
 pub const RETRY: Duration = Duration::from_secs(2);
 /// A camera picture older than this is no picture.
 const STALE: Duration = Duration::from_millis(500);
+/// A camera's FFmpeg that has sent nothing for this long after it was sending is stuck (a network camera that lost
+/// its power or its cable leaves FFmpeg waiting for ever, never ending): it is stopped and started again.
+const STUCK_AFTER: Duration = Duration::from_secs(10);
+/// The same before anything came at all: longer, as a camera can take several seconds to open.
+const STUCK_BEFORE_FIRST: Duration = Duration::from_secs(30);
+
+/// Whether a camera's FFmpeg started at `started`, whose last bytes came at `last`, is stuck at `now`.
+fn stuck(started: Instant, last: Option<Instant>, now: Instant) -> bool {
+    match last {
+        Some(t) => now.saturating_duration_since(t) > STUCK_AFTER,
+        None => now.saturating_duration_since(started) > STUCK_BEFORE_FIRST,
+    }
+}
 
 /// Bytes of one `w`×`h` RGBA picture.
 pub fn frame_bytes((w, h): (u32, u32)) -> usize { w as usize * h as usize * 4 }
@@ -155,12 +168,18 @@ fn spawn_camera(ffmpeg: PathBuf, input: Vec<String>, size: (u32, u32), fps: u32,
             let mut tree = match spawn_tree(cmd) { Ok(t) => t, Err(e) => { eprintln!("stream camera: could not start: {e}"); return } };
             let Some(mut stdout) = tree.stdout() else { return };
             let mut pictures = Pictures::new(frame_bytes(size));
+            let (started, mut last) = (Instant::now(), None);
             while !s.load(Ordering::Relaxed) {
                 match tokio::time::timeout(Duration::from_secs(1), stdout.read(pictures.room())).await {
                     Ok(Ok(0)) | Ok(Err(_)) => break,
-                    Ok(Ok(n)) => if let Some(whole) = pictures.got(n) { *latest.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::new(whole), Instant::now())) },
-                    // Nothing for a second: still waiting for a slow camera to start, or stuck; looked at again.
-                    Err(_) => continue,
+                    Ok(Ok(n)) => {
+                        // Any bytes count, not only whole pictures: a slow camera sends a picture in pieces.
+                        last = Some(Instant::now());
+                        if let Some(whole) = pictures.got(n) { *latest.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::new(whole), Instant::now())) }
+                    }
+                    // Nothing for a second: still waiting for a slow camera to start, or stuck. Stuck for long, it
+                    // is stopped here, and started again (`RETRY`) so the camera comes back when it does.
+                    Err(_) => if stuck(started, last, Instant::now()) { eprintln!("stream camera: nothing came for a while; starting it again"); break },
                 }
             }
             tree.kill();
@@ -185,6 +204,16 @@ mod tests {
         assert_eq!(put(&[8]), Some(vec![1, 2, 3, 4, 5, 6, 7, 8]));
         assert_eq!(put(&[9, 9, 9, 9, 9, 9, 9, 9]), Some(vec![9; 8]), "the next one starts at its own first byte");
         assert_eq!(p.room().len(), 8);
+    }
+
+    #[test]
+    fn a_camera_that_sends_nothing_for_long_is_started_again() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!stuck(t0, None, at(20)), "a camera may take a while to open");
+        assert!(stuck(t0, None, at(31)));
+        assert!(!stuck(t0, Some(at(100)), at(105)), "a short pause");
+        assert!(stuck(t0, Some(at(100)), at(111)));
     }
 
     #[test]

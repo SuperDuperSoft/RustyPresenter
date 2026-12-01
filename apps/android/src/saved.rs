@@ -54,6 +54,12 @@ impl Saved {
         self.host = host.to_string();
         if !name.is_empty() || self.name.is_empty() { self.name = name.to_string() }
     }
+
+    /// The same computer at a new address (its sign-ins were tried there and still work): they are kept.
+    pub fn moved_to(&mut self, host: &str, name: &str) {
+        self.host = host.to_string();
+        if !name.is_empty() { self.name = name.to_string() }
+    }
 }
 
 #[cfg(test)]
@@ -85,5 +91,12 @@ mod tests {
         s.choose("b:4318", "Hall");
         assert_eq!((s.session.clone(), s.stage.clone(), s.name.as_str()), (None, None, "Hall"));
         assert!(Saved::load(Path::new("/no/such/file")).back_camera);
+    }
+
+    #[test]
+    fn a_computer_at_a_new_address_keeps_its_sign_ins() {
+        let mut s = Saved { host: "a:4318".into(), name: "CHURCH-PC".into(), session: Some("t".into()), stage: Some("s".into()), ..Default::default() };
+        s.moved_to("b:4318", "CHURCH-PC");
+        assert_eq!((s.host.as_str(), s.session.as_deref(), s.stage.as_deref()), ("b:4318", Some("t"), Some("s")));
     }
 }

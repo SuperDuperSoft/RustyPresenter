@@ -207,6 +207,8 @@ It is its own Cargo project with its own `Cargo.lock`: the desktop build never c
 - **NSIS:** change `NSIS_VERSION` and `NSIS_URL`, set `NSIS_SHA256=TODO`, run `make-installer.cmd` once and pin the
   sha256 from `hashes.txt` after checking its sha1 on SourceForge.
 - **libmpv:** bump `LIBMPV_REV` and the source versions, run `libmpv.yml`, publish its
-  artifacts as release `libmpv-r<N>`, then fill in the three `LIBMPV_SHA256_*` values.
+  artifacts as release `libmpv-r<N>` with `--latest=false` (or as a prerelease), then fill in the three
+  `LIBMPV_SHA256_*` values. It must never become the repository's Latest release: the app's update check and the
+  website's Download button both read Latest.
 
 [cargo-packager]: https://github.com/crabnebula-dev/cargo-packager

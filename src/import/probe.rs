@@ -31,6 +31,8 @@ const OPTIONS: &[(&str, &str)] = &[
     ("config", "no"),
     ("load-scripts", "no"),
     ("ytdl", "no"),
+    // A file that is really a playlist or EDL must not open other files or URLs.
+    ("access-references", "no"),
     ("osc", "no"),
     ("input-default-bindings", "no"),
     ("input-vo-keyboard", "no"),
@@ -413,6 +415,12 @@ mod tests {
     #[test]
     fn probe_never_uses_the_gpu_decoder() {
         assert!(OPTIONS.contains(&("hwdec", "no")));
+    }
+
+    #[test]
+    fn probe_never_follows_references_and_requires_it() {
+        assert!(OPTIONS.contains(&("access-references", "no")));
+        assert!(!may_ignore("access-references", ERROR_OPTION_NOT_FOUND));
     }
 
     #[test]

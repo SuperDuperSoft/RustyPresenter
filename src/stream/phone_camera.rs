@@ -21,6 +21,12 @@ pub const MAX_NAME: usize = 40;
 pub const MAX_PICTURE: usize = 8 * 1024 * 1024;
 /// A phone that sent nothing for this long is not sending.
 const QUIET: Duration = Duration::from_secs(2);
+/// A phone camera's last picture is let go once it has sent nothing for this long (its name stays).
+const FORGET_PICTURE: Duration = Duration::from_secs(60);
+/// The most phone camera names kept at once; past it, the one heard from longest ago goes, but only when it is not
+/// sending. Without a limit, a phone sending under a new name each time would fill the computer's memory with
+/// pictures; without the "not sending" rule, it could push a camera that is live off the stream.
+const MAX_NAMES: usize = 32;
 
 /// The phone camera's name in saved camera `camera`, when it is one.
 pub fn source_name(camera: &str) -> Option<&str> { camera.strip_prefix(SCHEME).filter(|n| !n.trim().is_empty()) }
@@ -41,7 +47,7 @@ pub fn clean_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// What is kept of one phone camera: its newest picture (JPEG), how many it has sent, and when the last came.
+/// What is kept of one phone camera: its newest picture (JPEG), its number (`NUMBER`), and when the last came.
 #[derive(Default)]
 struct Slot {
     jpeg: Option<Arc<Vec<u8>>>,
@@ -56,16 +62,40 @@ fn hub() -> &'static Mutex<HashMap<String, Slot>> {
 
 fn slots() -> std::sync::MutexGuard<'static, HashMap<String, Slot>> { hub().lock().unwrap_or_else(|e| e.into_inner()) }
 
+/// The pictures of all phone cameras are numbered from one count, so a camera whose name was let go and that comes
+/// back never repeats a number its feed has already seen.
+static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Phone camera `name` sent picture `jpeg`.
 pub fn put(name: &str, jpeg: Vec<u8>) {
     let mut s = slots();
+    let now = Instant::now();
+    // Every kept camera is still sending: this new name's picture is dropped rather than push one of them out.
+    if !make_room(&mut s, name, now) { return }
     let slot = s.entry(name.to_string()).or_default();
     slot.jpeg = Some(Arc::new(jpeg));
-    slot.count += 1;
-    slot.at = Some(Instant::now());
+    slot.count = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
+    slot.at = Some(now);
 }
 
-/// Phone camera `name`'s newest picture, with its number (counting from 1) and when it came.
+/// Before phone camera `name` is kept at `now`: the pictures of the others quiet for long are let go, and when
+/// `name` is new and there are `MAX_NAMES` already, the one heard from longest ago goes if it is not sending.
+/// `false` when there is no room for `name` (every kept camera is still sending).
+fn make_room(s: &mut HashMap<String, Slot>, name: &str, now: Instant) -> bool {
+    for slot in s.values_mut() {
+        if slot.at.is_some_and(|at| now.saturating_duration_since(at) > FORGET_PICTURE) { slot.jpeg = None }
+    }
+    if s.len() >= MAX_NAMES && !s.contains_key(name) {
+        let oldest = s.iter().min_by_key(|(_, slot)| slot.at).map(|(n, slot)| (n.clone(), slot.at));
+        match oldest {
+            Some((n, at)) if at.is_none_or(|at| now.saturating_duration_since(at) > QUIET) => { s.remove(&n); }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Phone camera `name`'s newest picture, with its number (a new picture has a new one) and when it came.
 pub fn newest(name: &str) -> Option<(Arc<Vec<u8>>, u64, Instant)> {
     let s = slots();
     let slot = s.get(name)?;
@@ -187,6 +217,45 @@ mod tests {
         assert_eq!(clean_name(&"x".repeat(100)).map(|n| n.chars().count()), Some(MAX_NAME));
         assert_eq!(crate::record::args::camera_input(crate::platform::tools::OS, "phone://Balcony"), [INPUT.to_string(), "Balcony".into()]);
         assert_eq!(crate::record::args::camera_label("phone://Balcony"), "Phone camera: Balcony");
+    }
+
+    #[test]
+    fn phones_kept_are_limited_and_quiet_ones_let_their_picture_go() {
+        let t0 = Instant::now();
+        let mut s: HashMap<String, Slot> = HashMap::new();
+        for i in 0..MAX_NAMES + 10 {
+            let (name, at) = (format!("cam {i}"), t0 + Duration::from_secs(i as u64));
+            assert!(make_room(&mut s, &name, at));
+            s.insert(name, Slot { jpeg: Some(Arc::new(vec![0; 4])), count: 1, at: Some(at) });
+        }
+        assert_eq!(s.len(), MAX_NAMES, "never more than the limit");
+        assert!(!s.contains_key("cam 0") && s.contains_key(&format!("cam {}", MAX_NAMES + 9)), "the oldest went, the newest stayed");
+        // A camera already kept is never pushed out by itself.
+        let last = format!("cam {}", MAX_NAMES + 9);
+        make_room(&mut s, &last, t0 + Duration::from_secs(50));
+        assert_eq!(s.len(), MAX_NAMES);
+        // Quiet for long: its picture is let go, its name kept.
+        make_room(&mut s, &last, t0 + Duration::from_secs(10 + 61));
+        assert!(s["cam 10"].jpeg.is_none() && s[&last].jpeg.is_some());
+    }
+
+    #[test]
+    fn a_new_name_never_pushes_out_a_camera_that_is_sending() {
+        let t0 = Instant::now();
+        let mut s: HashMap<String, Slot> = HashMap::new();
+        for i in 0..MAX_NAMES {
+            let name = format!("cam {i}");
+            assert!(make_room(&mut s, &name, t0));
+            s.insert(name, Slot { jpeg: Some(Arc::new(vec![0; 4])), count: 1, at: Some(t0) });
+        }
+        // All still sending: the new name is refused and every kept camera stays.
+        assert!(!make_room(&mut s, "newcomer", t0 + Duration::from_secs(1)));
+        assert_eq!(s.len(), MAX_NAMES);
+        // A kept camera still sends as before.
+        assert!(make_room(&mut s, "cam 3", t0 + Duration::from_secs(1)));
+        // Once they have gone quiet, the oldest makes room.
+        assert!(make_room(&mut s, "newcomer", t0 + QUIET + Duration::from_secs(1)));
+        assert_eq!(s.len(), MAX_NAMES - 1);
     }
 
     #[test]

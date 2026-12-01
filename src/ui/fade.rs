@@ -79,7 +79,8 @@ pub fn refresh_period(millihertz: Option<u32>) -> Duration {
 /// A fading value: its ramp, what was last written, and where it is written.
 struct Channel { ramp: Ramp, shown: f32, set: Box<dyn Fn(f32)> }
 
-struct Inner { timer: Timer, chans: RefCell<Vec<Channel>>, now: Box<dyn Fn() -> Instant>, fed: std::cell::Cell<Option<Instant>> }
+/// `started`: how many fades that take time have begun (`Fader::started`).
+struct Inner { timer: Timer, chans: RefCell<Vec<Channel>>, now: Box<dyn Fn() -> Instant>, fed: std::cell::Cell<Option<Instant>>, started: std::cell::Cell<u64> }
 
 /// One fading value of a `Fader`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +98,7 @@ impl Fader {
 
     /// A fader reading the time from `now` (tests drive it with a fake clock and `tick`).
     pub fn with_clock(now: impl Fn() -> Instant + 'static) -> Fader {
-        Fader { inner: Rc::new(Inner { timer: Timer::default(), chans: RefCell::default(), now: Box::new(now), fed: Default::default() }) }
+        Fader { inner: Rc::new(Inner { timer: Timer::default(), chans: RefCell::default(), now: Box::new(now), fed: Default::default(), started: Default::default() }) }
     }
 
     /// A new value starting at `initial`, written through `set` (now, and whenever it changes).
@@ -119,6 +120,7 @@ impl Fader {
             let Some(c) = chans.get_mut(ch.0) else { return };
             if c.ramp.to == to { return }
             c.ramp = c.ramp.retarget(to, full, now);
+            if !c.ramp.dur.is_zero() { self.inner.started.set(self.inner.started.get() + 1) }
         }
         self.tick();
         self.run();
@@ -142,6 +144,20 @@ impl Fader {
         let now = (self.inner.now)();
         self.inner.chans.borrow().iter().any(|c| !c.ramp.done(now) || c.shown != c.ramp.to)
     }
+
+    /// How long the longest running fade still has to go (zero when none runs). A fade turned round part way is
+    /// shorter than its full time (`Ramp::retarget`), so this is what really runs, not what was asked for.
+    pub fn remaining(&self) -> Duration {
+        let now = (self.inner.now)();
+        self.inner.chans.borrow().iter()
+            .filter(|c| !c.ramp.done(now))
+            .map(|c| (c.ramp.start + c.ramp.dur).saturating_duration_since(now))
+            .max().unwrap_or(Duration::ZERO)
+    }
+
+    /// A count of the fades that take time begun so far: when it moved, something started fading (fading to where
+    /// a value already heads, or `jump`, starts nothing).
+    pub fn started(&self) -> u64 { self.inner.started.get() }
 
     /// Moves every fade on to now and writes the values that changed; stops the timer once all are over.
     pub fn tick(&self) { tick(&self.inner) }
@@ -297,6 +313,30 @@ mod tests {
         f.tick();
         assert_eq!(f.value(ch), 0.0);
         assert!(!f.running());
+    }
+
+    #[test]
+    fn remaining_is_the_time_a_turned_round_fade_really_takes() {
+        let (f, clock) = faked();
+        let (a, b) = (f.channel(1.0, |_| {}), f.channel(0.0, |_| {}));
+        assert_eq!((f.remaining(), f.started()), (Duration::ZERO, 0));
+        // Slide B: a crossfade of the full time.
+        f.fade(a, 0.0, FULL);
+        f.fade(b, 1.0, FULL);
+        assert!(f.remaining().abs_diff(FULL) < Duration::from_millis(1) && f.started() == 2);
+        // Slide C 100 ms later: both turn round from about 0.16 off where they began, so about 62 ms is left.
+        later(&clock, 100);
+        f.fade(a, 1.0, FULL);
+        f.fade(b, 0.0, FULL);
+        let left = f.remaining().as_secs_f32() * 1000.0;
+        assert!((left - 62.5).abs() < 1.0, "{left} ms");
+        assert_eq!(f.started(), 4);
+        // Fading to where it already heads starts nothing.
+        f.fade(a, 1.0, FULL);
+        assert_eq!(f.started(), 4);
+        later(&clock, 100);
+        f.tick();
+        assert_eq!(f.remaining(), Duration::ZERO);
     }
 
     #[test]

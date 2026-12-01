@@ -175,6 +175,7 @@ export global Say {
     public pure function bad-address() -> string { return @tr("That address isn't right. It looks like 192.168.1.20 — the computer shows it under Pair a phone or tablet."); }
     public pure function cannot-reach(address: string) -> string { return @tr("Could not reach {}. Check that RustyPresenter is open there and that this phone is on the same Wi-Fi.", address); }
     public pure function not-rustypresenter(address: string) -> string { return @tr("{} is not a RustyPresenter computer.", address); }
+    public pure function same-name() -> string { return @tr("Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."); }
     public pure function not-connected() -> string { return @tr("Not connected"); }
     public pure function connected() -> string { return @tr("Connected"); }
     public pure function could-not-connect() -> string { return @tr("Could not connect."); }

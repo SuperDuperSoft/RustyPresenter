@@ -133,6 +133,10 @@
       .catch(e => { ctx.close().catch(() => {}); $('go').disabled = false; $('note').textContent = words.no_microphone || String(e); });
   }
 
+  // Made up once when the page opens, so the computer tells two pages in one browser apart (they share a sign-in).
+  // Kept across Stop and Start, so starting again right after stopping is not turned away as "another phone".
+  const from = Math.random().toString(36).slice(2) || 'x';
+
   function begin(ctx, stream) {
     // The sound as it is: the stream's own filters clean it up.
     const source = ctx.createMediaStreamSource(stream);
@@ -156,7 +160,7 @@
         pending = []; pendingLen = 0;
         $('bar').style.width = Math.round(Math.min(1, peak) * 100) + '%'; peak = 0;
         try {
-          const r = await fetch('/stage-view/mic/sound?rate=' + Math.round(ctx.sampleRate), { method: 'POST', body: all.buffer, headers: { 'Content-Type': 'application/octet-stream' } });
+          const r = await fetch('/stage-view/mic/sound?rate=' + Math.round(ctx.sampleRate) + '&from=' + encodeURIComponent(from), { method: 'POST', body: all.buffer, headers: { 'Content-Type': 'application/octet-stream' } });
           const j = await r.json().catch(() => ({}));
           $('note').textContent = j.text || '';
           // Unpaired on the computer meanwhile: stop, and say how to connect again.

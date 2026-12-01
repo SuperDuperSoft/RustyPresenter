@@ -224,7 +224,7 @@ mod windows {
                 Err(e) => { let _ = tx.send(Err(e)); return }
             };
             let _ = tx.send(Ok(opened.format));
-            run(opened, port, &s, &mute, &l);
+            run(&id, opened, port, &s, &mute, &l);
         }).map_err(|e| e.to_string())?;
         match rx.recv() {
             Ok(Ok(format)) => Ok(Capture { feed: Feed { format, port }, level, stop, thread: Some(thread), board: None, other: None }),
@@ -233,8 +233,38 @@ mod windows {
         }
     }
 
-    /// Connects to FFmpeg, then sends what plays (and silence for the gaps) until stopped or FFmpeg goes.
-    fn run(o: Opened, port: u16, stop: &AtomicBool, mute: &AtomicBool, level: &super::super::level::Level) {
+    /// How long after the output was lost (unplugged, switched off, its format changed) it is opened again.
+    const REOPEN: Duration = Duration::from_secs(2);
+
+    /// Reads every packet waiting into `buf` (whole frames of `frame` bytes): the frames read, or Windows' error
+    /// (the output went away).
+    ///
+    /// SAFETY: `o` was opened and started on this thread's COM apartment.
+    unsafe fn read(o: &Opened, frame: usize, buf: &mut Vec<u8>) -> ::windows::core::Result<u64> {
+        let mut heard = 0u64;
+        // SAFETY: the buffer Windows lends is read for `frames` frames and handed back at once.
+        unsafe {
+            while o.capture.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags) = (std::ptr::null_mut::<u8>(), 0u32, 0u32);
+                o.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let n = frames as usize * frame;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    buf.resize(buf.len() + n, 0);
+                } else {
+                    buf.extend_from_slice(std::slice::from_raw_parts(data, n));
+                }
+                let _ = o.capture.ReleaseBuffer(frames);
+                heard += frames as u64;
+            }
+        }
+        Ok(heard)
+    }
+
+    /// Connects to FFmpeg, then sends what plays (and silence for the gaps) until stopped or FFmpeg goes. An
+    /// output that goes away (an HDMI screen switched off, a USB output unplugged) does not end it: silence goes
+    /// on by the clock and the output (`id`) is opened again every `REOPEN`, as the end of this sound would end the
+    /// whole recording and stream.
+    fn run(id: &str, first: Opened, port: u16, stop: &AtomicBool, mute: &AtomicBool, level: &super::super::level::Level) {
         let began = Instant::now();
         let mut out = loop {
             if stop.load(Ordering::Relaxed) { return }
@@ -245,46 +275,63 @@ mod windows {
             }
         };
         let _ = out.set_nodelay(true);
-        let frame = o.format.frame_bytes();
+        // FFmpeg was told this format: an output opened again in another one is not used (its sound would come out
+        // as noise or at the wrong speed), silence goes out instead.
+        let format = first.format;
+        let frame = format.frame_bytes();
+        let mut opened = Some(first);
         // SAFETY: the client was initialised for this capture.
-        if let Err(e) = unsafe { o.client.Start() } { eprintln!("pc sound: could not start: {e}"); return }
+        if let Some(Err(e)) = opened.as_ref().map(|o| unsafe { o.client.Start() }) { eprintln!("pc sound: could not start: {e}"); opened = None }
+        let mut next_try = Instant::now() + REOPEN;
+        // Said once each time the output is lost, not every try.
+        let mut told = opened.is_none();
         let t0 = Instant::now();
         let mut written: u64 = 0;
         let mut buf: Vec<u8> = Vec::with_capacity(48_000 * frame / 10);
-        'run: while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) {
             buf.clear();
-            loop {
-                // SAFETY: the buffer Windows lends is read for `frames` frames and handed back at once.
-                let got = unsafe {
-                    match o.capture.GetNextPacketSize() {
-                        Ok(0) => break,
-                        Ok(_) => {}
-                        Err(e) => { eprintln!("pc sound: {e}"); break 'run }
-                    }
-                    let (mut data, mut frames, mut flags) = (std::ptr::null_mut::<u8>(), 0u32, 0u32);
-                    if let Err(e) = o.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None) { eprintln!("pc sound: {e}"); break 'run }
-                    let n = frames as usize * frame;
-                    if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                        buf.resize(buf.len() + n, 0);
-                    } else {
-                        buf.extend_from_slice(std::slice::from_raw_parts(data, n));
-                    }
-                    let _ = o.capture.ReleaseBuffer(frames);
-                    frames as u64
-                };
-                written += got;
+            let mut heard = 0u64;
+            // SAFETY: opened and started on this thread.
+            if let Some(Err(e)) = opened.as_ref().map(|o| unsafe { read(o, frame, &mut buf).map(|n| heard = n) }) {
+                eprintln!("pc sound: the output was lost ({e}); silence until it is back");
+                // SAFETY: as `Start`.
+                if let Some(o) = opened.take() { let _ = unsafe { o.client.Stop() }; }
+                // What came before the error is not counted: left out, so the count stays true to what is sent.
+                buf.clear();
+                next_try = Instant::now() + REOPEN;
+                told = true;
             }
-            let gap = silence_needed(t0.elapsed(), written, o.format.rate);
+            if opened.is_none() && Instant::now() >= next_try {
+                next_try = Instant::now() + REOPEN;
+                // SAFETY: COM is set up on this thread (`start`).
+                match unsafe { open(id) } {
+                    // SAFETY: as `Start` above.
+                    Ok(o) if o.format == format => match unsafe { o.client.Start() } {
+                        Ok(()) => { eprintln!("pc sound: the output is back"); opened = Some(o); told = false }
+                        Err(e) => if !told { eprintln!("pc sound: could not start: {e}"); told = true },
+                    },
+                    Ok(o) => if !told { eprintln!("pc sound: the output is back in another format ({:?}, the stream has {format:?}); silence instead", o.format); told = true },
+                    Err(e) => if !told { eprintln!("pc sound: the output cannot be opened ({e}); tried again"); told = true },
+                }
+            }
+            written += heard;
+            // While the output plays: held to the clock a frame at a time, as a sound card running a little fast
+            // would otherwise put the PC's sound later and later behind the picture (`board_feed::drift_step`).
+            if heard > 0 {
+                let step = super::super::board_feed::drift_step(t0.elapsed(), written, format.rate);
+                written = written.saturating_add_signed(super::super::board_feed::keep_step(&mut buf, frame, step));
+            }
+            let gap = silence_needed(t0.elapsed(), written, format.rate);
             buf.resize(buf.len() + gap as usize * frame, 0);
             written += gap;
             let muted = mute.load(Ordering::Relaxed);
             if muted { buf.fill(0) }
-            level.hear(if muted { 0 } else { super::peak(&o.format, &buf) });
+            level.hear(if muted { 0 } else { super::peak(&format, &buf) });
             if !buf.is_empty() && out.write_all(&buf).is_err() { break }
             std::thread::sleep(LOOK_EVERY);
         }
         // SAFETY: as `Start`.
-        let _ = unsafe { o.client.Stop() };
+        if let Some(o) = opened { let _ = unsafe { o.client.Stop() }; }
     }
 }
 
@@ -311,6 +358,27 @@ mod tests {
         // Nothing has played for a second: all but the last 10 ms is filled.
         assert_eq!(silence_needed(ms(1000), 0, 48_000), 48_000 - 480);
         assert_eq!(silence_needed(ms(500), 1_000_000, 48_000), 0, "ahead of the clock");
+    }
+
+    /// An hour of a sound card 100 parts in a million fast, playing all the time, as the Windows capture holds it:
+    /// a frame left out now and then keeps it with the clock (left alone it would end 360 ms late).
+    #[test]
+    fn a_fast_sound_card_is_held_to_the_clock() {
+        use super::super::board_feed::{drift_step, keep_step};
+        let rate = 48_000u32;
+        let (mut written, mut taken) = (0u64, 0u64);
+        for tick in 1..=360_000u64 {
+            let t = Duration::from_millis(tick * 10);
+            let made = (t.as_secs_f64() * f64::from(rate) * (1.0 + 100.0 / 1e6)) as u64;
+            let heard = made - taken;
+            taken = made;
+            let mut buf = vec![0u8; heard as usize * 8];
+            written += heard;
+            if heard > 0 { written = written.saturating_add_signed(keep_step(&mut buf, 8, drift_step(t, written, rate))) }
+            written += silence_needed(t, written, rate);
+        }
+        let ahead_ms = (written as f64 - 3600.0 * f64::from(rate)) / f64::from(rate) * 1000.0;
+        assert!(ahead_ms < 60.0, "{ahead_ms:.0} ms ahead of the clock");
     }
 
     #[test]

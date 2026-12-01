@@ -85,12 +85,21 @@ pub async fn check_picture(file: &Path) -> Result<(), String> {
 pub fn upgrade_media(data: &mut Data) -> Vec<Uuid> {
     let mut ids = vec![];
     for m in &mut data.media {
-        let legacy = matches!(m.status, MediaStatus::Converting { .. } | MediaStatus::Unconverted { .. });
+        let legacy = is_legacy(m);
         if legacy { m.status = MediaStatus::Ready }
-        let unfinished = if m.kind == MediaKind::Audio { m.duration.is_none() } else { m.thumb.is_none() };
-        if legacy || unfinished { ids.push(m.id) }
+        if legacy || unfinished(m) { ids.push(m.id) }
     }
     ids
+}
+
+/// A status only an old `data.json` has.
+fn is_legacy(m: &MediaFile) -> bool {
+    matches!(m.status, MediaStatus::Converting { .. } | MediaStatus::Unconverted { .. })
+}
+
+/// Not yet fully looked at: audio with no duration, anything else with no thumbnail.
+fn unfinished(m: &MediaFile) -> bool {
+    if m.kind == MediaKind::Audio { m.duration.is_none() } else { m.thumb.is_none() }
 }
 
 /// What [`reprobe`] found out about one file.
@@ -144,11 +153,22 @@ async fn look(app: &Arc<App>, mpv: Option<Arc<Mpv>>, path: PathBuf) -> Found {
 /// before anything else can read them. The look at those files runs in the background.
 pub fn at_start(app: &Arc<App>, mpv: Option<Arc<Mpv>>, rt: &tokio::runtime::Handle) {
     app.set_probe_mpv(mpv);
-    match app.edit_untracked(|d| Ok(upgrade_media(d))) {
-        Ok(ids) if !ids.is_empty() => { rt.spawn(reprobe_all(app.clone(), ids)); }
-        Ok(_) => {}
-        Err(e) => eprintln!("Could not update the media library: {e}"),
-    }
+    // Only an old data.json has anything to change. Otherwise reading is enough: an edit always saves the whole
+    // library, which would slow every start before the first window shows. (The read lock ends with this block.)
+    let (legacy, ids) = {
+        let d = app.data();
+        (d.media.iter().any(is_legacy), d.media.iter().filter(|m| unfinished(m)).map(|m| m.id).collect::<Vec<_>>())
+    };
+    let ids = if !legacy { ids } else {
+        match app.edit_untracked(|d| Ok(upgrade_media(d))) {
+            Ok(ids) => ids,
+            Err(e) => {
+                eprintln!("Could not update the media library: {e}");
+                return;
+            }
+        }
+    };
+    if !ids.is_empty() { rt.spawn(reprobe_all(app.clone(), ids)); }
 }
 
 #[cfg(test)]
