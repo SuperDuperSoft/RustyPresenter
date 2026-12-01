@@ -269,3 +269,9 @@ msgstr "이 휴대폰에서 그리기는 컴퓨터에서 꺼져 있습니다."
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "지난번에 앱이 저절로 닫혔습니다. 이 내용을 전달해 주세요:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "이 주소가 컴퓨터의 휴대폰이나 태블릿 연결에 나와 있는 주소와 같은지 확인하세요."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "같은 이름의 컴퓨터가 두 대 있습니다. 컴퓨터의 휴대폰이나 태블릿 연결에 나와 있는 주소를 가진 컴퓨터를 고르세요."

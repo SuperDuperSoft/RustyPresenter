@@ -269,3 +269,9 @@ msgstr "Малювання з цього телефона вимкнено на 
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "Минулого разу застосунок закрився сам. Будь ласка, передайте це:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Переконайтеся, що ця адреса збігається з тією, яку комп’ютер показує у вікні «Під’єднати телефон чи планшет»."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "Тут два комп’ютери з однаковою назвою. Виберіть той, чию адресу комп’ютер показує у вікні «Під’єднати телефон чи планшет»."

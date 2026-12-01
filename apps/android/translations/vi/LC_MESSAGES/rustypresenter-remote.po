@@ -269,3 +269,9 @@ msgstr "Tính năng vẽ từ điện thoại này đang tắt trên máy tính.
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "Lần trước ứng dụng đã tự đóng. Vui lòng chuyển thông tin này:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Hãy kiểm tra địa chỉ này có khớp với địa chỉ máy tính hiển thị trong Ghép nối điện thoại hoặc máy tính bảng không."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "Có hai máy tính ở đây trùng tên. Hãy chọn máy có địa chỉ mà máy tính hiển thị trong Ghép nối điện thoại hoặc máy tính bảng."

@@ -269,3 +269,9 @@ msgstr "Das Zeichnen von diesem Telefon ist am Computer ausgeschaltet."
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "Die App hat sich beim letzten Mal von selbst geschlossen. Bitte gib das weiter:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Prüfen Sie, ob diese Adresse mit der übereinstimmt, die der Computer unter „Handy oder Tablet koppeln“ anzeigt."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "Zwei Computer hier haben denselben Namen. Wählen Sie den, dessen Adresse der Computer unter „Handy oder Tablet koppeln“ anzeigt."

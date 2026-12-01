@@ -269,3 +269,9 @@ msgstr "此手机的绘图功能已在电脑上关闭。"
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "上次应用自行关闭了。请转告以下内容："
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "请确认这个地址和电脑在“配对手机或平板”里显示的地址一致。"
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "这里有两台电脑名称相同。请选择地址与电脑在“配对手机或平板”里显示的一致的那台。"

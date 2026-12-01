@@ -269,3 +269,9 @@ msgstr "Рисование с этого телефона отключено н�
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "В прошлый раз приложение закрылось само. Пожалуйста, передайте это:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Убедитесь, что этот адрес совпадает с тем, который компьютер показывает в окне «Подключить телефон или планшет»."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "Здесь два компьютера с одинаковым именем. Выберите тот, чей адрес компьютер показывает в окне «Подключить телефон или планшет»."

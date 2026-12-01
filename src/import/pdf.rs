@@ -711,12 +711,14 @@ mod tests {
                 self.0.page_sizes()
             }
             fn render_page(&self, index: usize, size: (u32, u32), out: &Path) -> Result<(), PageError> {
-                std::thread::sleep(Duration::from_millis(150));
+                std::thread::sleep(Duration::from_millis(400));
                 self.0.render_page(index, size, out)
             }
         }
         let dir = Dir::new();
-        let r = PdfRenderer::with_backend(Box::new(Slow(Fake::new(4))), Duration::from_millis(300));
+        // Each page well inside the limit even on a slow test machine; the second deck's wait in the queue (4 pages,
+        // 1.6 s) well past it, so a limit that counted the queue would fail here.
+        let r = PdfRenderer::with_backend(Box::new(Slow(Fake::new(4))), Duration::from_millis(1000));
         let (a, b) = tokio::join!(run(&r, &dir, CancellationToken::new()), run(&r, &dir, CancellationToken::new()));
         assert_eq!(a.unwrap().len(), 4);
         assert_eq!(b.unwrap().len(), 4);

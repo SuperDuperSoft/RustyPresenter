@@ -269,3 +269,9 @@ msgstr "Naka-off sa computer ang pagguhit mula sa teleponong ito."
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "Kusang nagsara ang app noong huli. Pakipasa ito:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Tiyaking tugma ang address na ito sa ipinapakita ng computer sa Mag-pair ng phone o tablet."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "May dalawang computer dito na pareho ang pangalan. Piliin ang may address na ipinapakita ng computer sa Mag-pair ng phone o tablet."

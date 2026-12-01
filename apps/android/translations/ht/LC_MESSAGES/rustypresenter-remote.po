@@ -269,3 +269,9 @@ msgstr "Desen apati telefòn sa a etenn sou òdinatè a."
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "Aplikasyon an te fèmen poukont li dènye fwa a. Tanpri pase sa a:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "Verifye adrès sa a menm ak sa òdinatè a montre anba Konekte yon telefòn oswa yon tablèt."
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "De òdinatè isit la gen menm non. Chwazi sa ki gen adrès òdinatè a montre anba Konekte yon telefòn oswa yon tablèt."

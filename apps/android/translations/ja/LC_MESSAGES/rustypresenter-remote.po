@@ -269,3 +269,9 @@ msgstr "この電話からの描画はコンピューターでオフになって
 
 msgid "The app closed by itself last time. Please pass this on:"
 msgstr "前回、アプリがひとりでに終了しました。次の内容を担当者に伝えてください:"
+
+msgid "Check that this address matches the one the computer shows under Pair a phone or tablet."
+msgstr "このアドレスが、コンピューターの「スマホやタブレットをつなぐ」に表示されているものと同じか確認してください。"
+
+msgid "Two computers here have the same name. Choose the one whose address the computer shows under Pair a phone or tablet."
+msgstr "同じ名前のコンピューターが2台あります。コンピューターの「スマホやタブレットをつなぐ」に表示されているアドレスのほうを選んでください。"
