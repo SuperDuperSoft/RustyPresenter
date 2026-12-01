@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible надсилає не більше 200 віршів за раз; виберіть коротший уривок"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "цей уривок задовгий; виберіть не більше приблизно 400 віршів"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} немає в плані API.Bible для цього ключа; додайте його в розділі Plan на панелі API.Bible"
 
@@ -6986,6 +6990,10 @@ msgstr "Кінець діапазону стоїть перед початком
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "Спочатку вставте текст віршів."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "На диску цього комп’ютера замало місця, щоб відкрити цей файл служіння."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Як редаговані слайди можна додати лише файли .pptx та .odp. Додайте файл як зображення."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Додано лише перші {max} із {total} слайдів; щоб отримати всю презентацію, додайте файл як «Зображення»."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "Не вдалося перетворити {n} об’єкт; для точного вигляду використовуйте «Зображення»."
@@ -7412,6 +7424,10 @@ msgstr[2] "Не вдалося перетворити {n} об’єктів; д�
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Текст можна прочитати лише з файлів PowerPoint у форматі .pptx. Збережіть його як .pptx у PowerPoint або додайте як зображення."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "У цьому файлі більше тексту, ніж RustyPresenter може імпортувати. Додайте його як зображення."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7658,6 +7674,10 @@ msgstr "Цей QR-код уже використано або він заста�
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "Введіть пароль пульта (задається в RustyPresenter: Налаштування → Пульт і мережа)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "Інший телефон уже надсилає звук у трансляцію. Спершу зупиніть його на тому телефоні."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7781,6 +7801,13 @@ msgstr "На диску теки записів лишилося тільки {f
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "Диск майже заповнений, тому запис зупинено."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "Диск теки записів майже заповнений: місця вистачить приблизно на {n} хвилину. Коли він заповниться, запис і трансляція зупиняться."
+msgstr[1] "Диск теки записів майже заповнений: місця вистачить приблизно на {n} хвилини. Коли він заповниться, запис і трансляція зупиняться."
+msgstr[2] "Диск теки записів майже заповнений: місця вистачить приблизно на {n} хвилин. Коли він заповниться, запис і трансляція зупиняться."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8184,9 +8211,27 @@ msgstr "Не вдається знайти папку для ваших дани
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "Не вдається використати папку даних {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "Не вдалося зберегти: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"У {folder} не знайдено збережених пісень і служінь, але є резервна копія, створена {when}.\n"
+"\n"
+"Почати з цієї резервної копії? Виберіть «Ні», щоб почати з порожньою бібліотекою; резервна копія залишиться."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Запущено з резервної копії, створеної {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "Не вдалося використати резервну копію, створену {when}, тому програма запустилася порожньою: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8449,6 +8494,10 @@ msgstr "Звичайний вихід цього комп’ютера"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "Не вдалося почати прослуховування трансляції: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Прослуховування трансляції вимкнено: звук грав би на тому виході, з якого трансляція бере звук цього комп’ютера, і кожен звук відлунював би в трансляції. Виберіть інший вихід (навушники) у Налаштування → Трансляція → Звук."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12651,6 +12700,14 @@ msgstr "У буфері обміну немає тексту. Спершу ск�
 msgid "{name} (imported)"
 msgstr "{name} (імпортовано)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "На диску цього комп’ютера замало місця, щоб відкрити цей пакет тем."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Цей пакет тем пошкоджено."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -13054,12 +13111,16 @@ msgid "Practice stopped: {error}"
 msgstr "Тренування зупинено: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Слухає… заспівайте або скажіть рядок."
+msgid "Starting…"
+msgstr "Запуск…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "Не вдається слухати цей вхід: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Слухає… заспівайте або скажіть рядок."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13987,6 +14048,18 @@ msgstr "зміни в пісні «{name}»"
 #: src/undo.rs
 msgid "the last change"
 msgstr "останню зміну"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "журнал використання пісень не вдалося прочитати під час запуску програми, тому його залишено без змін"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "Журнал використання пісень для звітів CCLI пошкоджено. Пісні, які ще вдалося прочитати, збережено, а пошкоджений файл залишено як {name} у вашій папці даних."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "Не вдалося прочитати журнал використання пісень для звітів CCLI, тому його залишено без змін, і пісні, показані до перезапуску RustyPresenter, до нього не додаються. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

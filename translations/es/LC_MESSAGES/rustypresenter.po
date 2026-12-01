@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible envía como máximo 200 versículos a la vez; elige un pasaje más corto"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "ese pasaje es demasiado largo; elige hasta unos 400 versículos"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} no está en el plan de API.Bible de esta clave; agrégala en Plan, en el panel de API.Bible"
 
@@ -6986,6 +6990,10 @@ msgstr "El final del rango está antes del inicio."
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "Primero pega el texto del versículo."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "No hay suficiente espacio en el disco de esta computadora para abrir ese archivo de culto."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Solo los archivos .pptx y .odp pueden entrar como diapositivas editables. Agrégalo como imágenes."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Solo entraron las primeras {max} de {total} diapositivas; agrega el archivo como Imágenes para tener la presentación completa."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "No se pudo convertir {n} objeto; usa Imágenes para un aspecto exacto."
@@ -7411,6 +7423,10 @@ msgstr[1] "No se pudieron convertir {n} objetos; usa Imágenes para un aspecto e
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Solo se pueden leer como texto los archivos de PowerPoint guardados como .pptx. Guárdalo como .pptx en PowerPoint o agrégalo como imágenes."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "Este archivo tiene más texto del que RustyPresenter puede importar. Agrégalo como imágenes."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7654,6 +7670,10 @@ msgstr "Este código QR ya se usó o es demasiado viejo. Vuelve a escanear el c�
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "Escribe la contraseña del control remoto (puesta en RustyPresenter, Configuración → Control remoto y red)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "Otro teléfono ya está enviando sonido a la transmisión. Primero detenlo en ese teléfono."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr "La computadora está ocupada. Inténtalo de nuevo en un momento."
@@ -7777,6 +7797,12 @@ msgstr "Al disco de la carpeta de grabaciones solo le quedan {free} libres. Una 
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "El disco está casi lleno, así que la grabación se detuvo."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "El disco de la carpeta de grabaciones está casi lleno: queda espacio para unos {n} minuto más. Cuando se llene, la grabación y la transmisión se detendrán."
+msgstr[1] "El disco de la carpeta de grabaciones está casi lleno: queda espacio para unos {n} minutos más. Cuando se llene, la grabación y la transmisión se detendrán."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8174,9 +8200,27 @@ msgstr "No se encuentra una carpeta para guardar tus datos. Define RUSTYPRESENTE
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "No se puede usar la carpeta de datos {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "No se pudo guardar: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"No se encontraron canciones ni cultos guardados en {folder}, pero hay una copia de seguridad hecha {when}.\n"
+"\n"
+"¿Empezar desde esa copia de seguridad? Elige No para empezar con una biblioteca vacía; la copia de seguridad se conserva."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Se empezó desde la copia de seguridad hecha {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "No se pudo usar la copia de seguridad hecha {when}, así que la aplicación empezó vacía: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8449,6 +8493,10 @@ msgstr "La salida habitual de esta computadora"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "No se pudo empezar a escuchar la transmisión: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Escuchar la transmisión está desactivado: sonaría en la salida de la que la transmisión toma el sonido de esta computadora, y cada sonido haría eco en la transmisión. Elige otra salida (audífonos) en Configuración → Transmisión en vivo → Sonido."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12618,6 +12666,14 @@ msgstr "El portapapeles no tiene texto. Primero copia la letra."
 msgid "{name} (imported)"
 msgstr "{name} (importado)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "No hay suficiente espacio en el disco de esta computadora para abrir ese paquete de temas."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Este paquete de temas está dañado."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -13019,12 +13075,16 @@ msgid "Practice stopped: {error}"
 msgstr "La práctica se detuvo: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Escuchando… canta o di una línea."
+msgid "Starting…"
+msgstr "Iniciando…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "No se puede escuchar esta entrada: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Escuchando… canta o di una línea."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13947,6 +14007,18 @@ msgstr "los cambios en la canción “{name}”"
 #: src/undo.rs
 msgid "the last change"
 msgstr "el último cambio"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "no se pudo leer el registro de uso de canciones al iniciar la aplicación, así que se dejó como estaba"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "El registro de uso de canciones para los informes de CCLI estaba dañado. Se conservan las canciones que todavía se pudieron leer, y el archivo dañado se guarda como {name} en tu carpeta de datos."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "No se pudo leer el registro de uso de canciones para los informes de CCLI, así que se deja como está y las canciones que se muestren hasta que RustyPresenter se reinicie no se agregarán. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

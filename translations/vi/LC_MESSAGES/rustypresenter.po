@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible chỉ gửi tối đa 200 câu mỗi lần; hãy chọn phân đoạn ngắn hơn"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "phân đoạn đó quá dài; hãy chọn tối đa khoảng 400 câu"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} không có trong gói API.Bible của khóa này; hãy thêm ở mục Plan trong trang quản lý API.Bible"
 
@@ -6986,6 +6990,10 @@ msgstr "Câu cuối của đoạn nằm trước câu đầu."
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "Hãy dán nội dung câu trước."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "Ổ đĩa của máy tính này không đủ chỗ trống để mở tệp buổi lễ đó."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Chỉ tệp .pptx và .odp mới nhập được dưới dạng trang chiếu chỉnh sửa được. Hãy thêm dưới dạng hình ảnh."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Chỉ nhập được {max} trang chiếu đầu tiên trong số {total}; hãy thêm tệp dưới dạng Hình ảnh để có cả bộ."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "Không chuyển đổi được {n} đối tượng; hãy dùng Hình ảnh để giữ đúng giao diện."
@@ -7410,6 +7422,10 @@ msgstr[0] "Không chuyển đổi được {n} đối tượng; hãy dùng Hình
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Chỉ đọc được chữ từ tệp PowerPoint lưu dạng .pptx. Hãy lưu thành .pptx trong PowerPoint, hoặc thêm dưới dạng hình ảnh."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "Tệp này có nhiều chữ hơn mức RustyPresenter nhập được. Hãy thêm dưới dạng hình ảnh."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7650,6 +7666,10 @@ msgstr "Mã QR này đã dùng rồi hoặc quá cũ. Hãy quét lại mã trong
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "Nhập mật khẩu của điều khiển từ xa (đặt trong RustyPresenter, Cài đặt → Điều khiển từ xa và mạng)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "Một điện thoại khác đang gửi âm thanh vào luồng phát. Hãy dừng trên điện thoại đó trước."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7773,6 +7793,11 @@ msgstr "Ổ đĩa của thư mục bản ghi chỉ còn {free} trống. Một gi
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "Ổ đĩa gần đầy nên đã dừng ghi."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "Ổ đĩa của thư mục bản ghi gần đầy: chỉ còn chỗ cho khoảng {n} phút nữa. Khi đầy, việc ghi và luồng phát sẽ dừng."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8164,9 +8189,27 @@ msgstr "Không tìm được thư mục để lưu dữ liệu. Hãy đặt RUST
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "Không dùng được thư mục dữ liệu {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "Không lưu được: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"Không tìm thấy bài hát và buổi lễ đã lưu trong {folder}, nhưng có một bản sao lưu tạo lúc {when}.\n"
+"\n"
+"Bắt đầu từ bản sao lưu đó? Chọn Không để bắt đầu với thư viện trống; bản sao lưu vẫn được giữ."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Đã bắt đầu từ bản sao lưu tạo lúc {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "Không dùng được bản sao lưu tạo lúc {when}, nên ứng dụng bắt đầu trống: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8429,6 +8472,10 @@ msgstr "Ngõ ra thông thường của máy tính này"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "Không bắt đầu nghe luồng phát được: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Đã tắt nghe luồng phát: nó sẽ phát ra đúng ngõ ra mà luồng phát lấy âm thanh của máy tính này, và mọi âm thanh sẽ bị dội lại trên luồng phát. Hãy chọn ngõ ra khác (tai nghe) trong Cài đặt → Phát trực tiếp → Âm thanh."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12565,6 +12612,14 @@ msgstr "Bộ nhớ tạm không có văn bản. Hãy sao chép chữ trước."
 msgid "{name} (imported)"
 msgstr "{name} (đã nhập)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "Ổ đĩa của máy tính này không đủ chỗ trống để mở gói chủ đề đó."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Gói chủ đề này bị hỏng."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -12964,12 +13019,16 @@ msgid "Practice stopped: {error}"
 msgstr "Luyện tập đã dừng: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Đang nghe… hãy hát hoặc nói một câu."
+msgid "Starting…"
+msgstr "Đang bắt đầu…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "Không thể nghe đầu vào này: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Đang nghe… hãy hát hoặc nói một câu."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13887,6 +13946,18 @@ msgstr "các thay đổi cho bài hát “{name}”"
 #: src/undo.rs
 msgid "the last change"
 msgstr "thay đổi gần nhất"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "không đọc được nhật ký sử dụng bài hát khi ứng dụng khởi động, nên nó được để nguyên"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "Nhật ký sử dụng bài hát để báo cáo CCLI bị hỏng. Những bài hát còn đọc được vẫn được giữ, và tệp bị hỏng được giữ lại với tên {name} trong thư mục dữ liệu của bạn."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "Không đọc được nhật ký sử dụng bài hát để báo cáo CCLI, nên nó được để nguyên và các bài hát được chiếu cho đến khi RustyPresenter khởi động lại sẽ không được ghi vào. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

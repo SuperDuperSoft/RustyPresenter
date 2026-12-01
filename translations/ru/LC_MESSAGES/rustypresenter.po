@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible отдаёт не больше 200 стихов за раз; выберите отрывок покороче"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "отрывок слишком длинный; выберите не больше 400 стихов"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} нет в тарифе API.Bible для этого ключа; добавьте его в разделе Plan на панели API.Bible"
 
@@ -6986,6 +6990,10 @@ msgstr "Конец диапазона стоит раньше начала."
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "Сначала вставьте текст стихов."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "На диске этого компьютера не хватает места, чтобы открыть этот файл служения."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Как редактируемые слайды можно добавить только файлы .pptx и .odp. Добавьте файл как картинки."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Добавлены только первые {max} из {total} слайдов; чтобы добавить всю презентацию, добавьте файл как картинки."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "Не удалось преобразовать {n} объект; для точного вида используйте «Картинки»."
@@ -7412,6 +7424,10 @@ msgstr[2] "Не удалось преобразовать {n} объектов; 
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Как текст можно прочитать только файлы PowerPoint в формате .pptx. Сохраните файл как .pptx в PowerPoint или добавьте его как картинки."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "В этом файле больше текста, чем может принять RustyPresenter. Добавьте файл как картинки."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7658,6 +7674,10 @@ msgstr "Этот QR-код уже использован или устарел. 
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "Введите пароль пульта (задаётся в RustyPresenter: Настройки → Пульт и сеть)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "Другой телефон уже передаёт звук в трансляцию. Сначала остановите его там."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7781,6 +7801,13 @@ msgstr "На диске папки записей осталось только 
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "Диск почти заполнен, поэтому запись остановлена."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "Диск папки записей почти заполнен: места примерно ещё на {n} минуту. Когда он заполнится, запись и трансляция остановятся."
+msgstr[1] "Диск папки записей почти заполнен: места примерно ещё на {n} минуты. Когда он заполнится, запись и трансляция остановятся."
+msgstr[2] "Диск папки записей почти заполнен: места примерно ещё на {n} минут. Когда он заполнится, запись и трансляция остановятся."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8184,9 +8211,27 @@ msgstr "Не удаётся найти папку для хранения ваш
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "Нельзя использовать папку данных {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "Не удалось сохранить: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"В папке {folder} не найдено сохранённых песен и служений, но есть резервная копия от {when}.\n"
+"\n"
+"Начать с этой резервной копии? Выберите «Нет», чтобы начать с пустой библиотеки; резервная копия сохранится."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Запущено из резервной копии от {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "Не удалось использовать резервную копию от {when}, поэтому программа запущена пустой: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8449,6 +8494,10 @@ msgstr "Обычный выход этого компьютера"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "Не удалось начать прослушивание трансляции: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Прослушивание трансляции выключено: звук шёл бы на тот выход, с которого трансляция берёт звук этого компьютера, и всё отдавалось бы эхом в трансляции. Выберите другой выход (наушники) в Настройки → Трансляция → Звук."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12651,6 +12700,14 @@ msgstr "В буфере обмена нет текста. Сначала ско�
 msgid "{name} (imported)"
 msgstr "{name} (импорт)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "На диске этого компьютера не хватает места, чтобы открыть этот набор тем."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Этот набор тем повреждён."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -13054,12 +13111,16 @@ msgid "Practice stopped: {error}"
 msgstr "Тренировка остановлена: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Слушает… спойте или скажите строку."
+msgid "Starting…"
+msgstr "Запуск…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "Не удаётся слушать этот вход: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Слушает… спойте или скажите строку."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13987,6 +14048,18 @@ msgstr "изменения в песне «{name}»"
 #: src/undo.rs
 msgid "the last change"
 msgstr "последнее изменение"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "журнал исполнения песен не удалось прочитать при запуске программы, поэтому он оставлен как есть"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "Журнал исполнения песен для отчётов CCLI был повреждён. Песни, которые удалось прочитать, сохранены, а повреждённый файл сохранён как {name} в вашей папке данных."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "Журнал исполнения песен для отчётов CCLI не удалось прочитать, поэтому он оставлен как есть, и песни, показанные до перезапуска RustyPresenter, в него не попадут. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

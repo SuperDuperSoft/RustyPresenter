@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible hutuma mistari isiyozidi 200 kwa wakati mmoja; chagua kifungu kifupi zaidi"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "kifungu hicho ni kirefu mno; chagua hadi takriban mistari 400"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} haimo kwenye mpango wa API.Bible wa ufunguo huu; iongeze chini ya Plan kwenye dashibodi ya API.Bible"
 
@@ -6986,6 +6990,10 @@ msgstr "Mwisho wa masafa unakuja kabla ya mwanzo."
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "Bandika maandishi ya mistari kwanza."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "Hakuna nafasi ya kutosha kwenye diski ya kompyuta hii kufungua faili hiyo ya ibada."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Faili za .pptx na .odp pekee ndizo zinaweza kuingia kama slaidi zinazoharirika. Badala yake iongeze kama picha."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Slaidi {max} za kwanza tu kati ya {total} ndizo zimeingia; ongeza faili kama Picha ili kupata slaidi zote."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "Kitu {n} hakikuweza kubadilishwa; tumia Picha ili kupata mwonekano kamili."
@@ -7411,6 +7423,10 @@ msgstr[1] "Vitu {n} havikuweza kubadilishwa; tumia Picha ili kupata mwonekano ka
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Faili za PowerPoint zilizohifadhiwa kama .pptx pekee ndizo zinaweza kusomwa kama maneno. Ihifadhi kama .pptx katika PowerPoint, au iongeze kama picha."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "Faili hii ina maneno mengi kuliko RustyPresenter inavyoweza kuleta. Badala yake iongeze kama picha."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7654,6 +7670,10 @@ msgstr "Msimbo huu wa QR umeshatumika au ni wa zamani sana. Changanua msimbo kat
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "Andika nenosiri la rimoti (lililowekwa katika RustyPresenter, Mipangilio → Rimoti na mtandao)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "Simu nyingine tayari inatuma sauti kwenye matangazo. Isimamishe huko kwanza."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7777,6 +7797,12 @@ msgstr "Diski ya folda ya rekodi ina {free} tu iliyobaki. Saa moja ya kurekodi i
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "Diski karibu imejaa, kwa hiyo kurekodi kumesimama."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "Diski ya folda ya rekodi karibu imejaa: nafasi ya takriban dakika {n} zaidi. Ikijaa, kurekodi na matangazo vitasimama."
+msgstr[1] "Diski ya folda ya rekodi karibu imejaa: nafasi ya takriban dakika {n} zaidi. Ikijaa, kurekodi na matangazo vitasimama."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8174,9 +8200,27 @@ msgstr "Imeshindwa kupata folda ya kuhifadhi data yako. Weka RUSTYPRESENTER_DATA
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "Imeshindwa kutumia folda ya data {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "Imeshindwa kuhifadhi: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"Hakuna nyimbo wala ibada zilizohifadhiwa zilizopatikana katika {folder}, lakini kuna nakala ya akiba iliyotengenezwa {when}.\n"
+"\n"
+"Uanze kutoka nakala hiyo ya akiba? Chagua Hapana ili kuanza na maktaba tupu; nakala ya akiba itahifadhiwa."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Imeanza kutoka nakala ya akiba iliyotengenezwa {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "Nakala ya akiba iliyotengenezwa {when} haikuweza kutumika, kwa hiyo programu imeanza bila kitu: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8439,6 +8483,10 @@ msgstr "Sauti ya kawaida ya kutoka ya kompyuta hii"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "Kusikiliza matangazo hakukuweza kuanza: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Kusikiliza matangazo kumezimwa: kungecheza kwenye sauti ya kutoka ambayo matangazo huchukua sauti ya kompyuta hii, na kila sauti ingerudia kama mwangwi kwenye matangazo. Chagua sauti nyingine ya kutoka (hedifoni) katika Mipangilio → Matangazo ya moja kwa moja → Sauti."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12608,6 +12656,14 @@ msgstr "Ubao wa kunakili hauna maandishi. Nakili maneno kwanza."
 msgid "{name} (imported)"
 msgstr "{name} (imeletwa)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "Hakuna nafasi ya kutosha kwenye diski ya kompyuta hii kufungua kifurushi hicho cha mandhari."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Kifurushi hiki cha mandhari kimeharibika."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -13009,12 +13065,16 @@ msgid "Practice stopped: {error}"
 msgstr "Mazoezi yamesimama: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Inasikiliza… imba au sema mstari mmoja."
+msgid "Starting…"
+msgstr "Inaanza…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "Haiwezi kusikiliza ingizo hili: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Inasikiliza… imba au sema mstari mmoja."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13937,6 +13997,18 @@ msgstr "mabadiliko kwenye wimbo “{name}”"
 #: src/undo.rs
 msgid "the last change"
 msgstr "badiliko la mwisho"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "kumbukumbu ya matumizi ya nyimbo haikuweza kusomwa programu ilipoanza, kwa hiyo imeachwa kama ilivyo"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "Kumbukumbu ya matumizi ya nyimbo kwa ripoti ya CCLI ilikuwa imeharibika. Nyimbo ambazo bado ziliweza kusomwa zimehifadhiwa, na faili iliyoharibika imehifadhiwa kama {name} katika folda yako ya data."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "Kumbukumbu ya matumizi ya nyimbo kwa ripoti ya CCLI haikuweza kusomwa, kwa hiyo imeachwa kama ilivyo na nyimbo zinazoonyeshwa hadi RustyPresenter ianze upya haziongezwi ndani yake. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

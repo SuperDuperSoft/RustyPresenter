@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "Hanggang 200 talata lang ang ipinapadala ng API.Bible bawat beses; pumili ng mas maikling passage"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "masyadong mahaba ang passage na iyon; pumili ng hanggang mga 400 talata"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "Wala ang {translation} sa API.Bible plan ng key na ito; idagdag ito sa ilalim ng Plan sa API.Bible dashboard"
 
@@ -6986,6 +6990,10 @@ msgstr "Nauuna ang dulo ng range kaysa sa simula."
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "I-paste muna ang teksto ng talata."
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "Kulang ang bakanteng espasyo sa drive ng computer na ito para mabuksan ang service file na iyon."
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "Ang .pptx at .odp file lang ang puwedeng ipasok bilang mga editable na slide. Idagdag na lang ito bilang mga larawan."
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "Ang unang {max} lang sa {total} na slide ang naipasok; idagdag ang file bilang Mga larawan para makuha ang buong deck."
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "Hindi na-convert ang {n} object; gamitin ang Mga larawan para sa eksaktong itsura."
@@ -7411,6 +7423,10 @@ msgstr[1] "Hindi na-convert ang {n} na object; gamitin ang Mga larawan para sa e
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "Ang mga PowerPoint file lang na naka-save bilang .pptx ang mababasa bilang mga salita. I-save ito bilang .pptx sa PowerPoint, o idagdag ito bilang mga larawan."
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "Mas marami ang salita sa file na ito kaysa kayang ipasok ng RustyPresenter. Idagdag na lang ito bilang mga larawan."
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7654,6 +7670,10 @@ msgstr "Nagamit na o masyado nang luma ang QR code na ito. I-scan ulit ang code 
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "I-type ang password ng remote (itinakda sa RustyPresenter, Settings → Remote at network)."
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "May ibang phone na nagpapadala na ng tunog sa stream. Ihinto muna ito roon."
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7777,6 +7797,12 @@ msgstr "{free} na lang ang bakante sa disk ng recordings folder. Kailangan ng is
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "Halos puno na ang disk, kaya huminto ang recording."
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "Halos puno na ang disk ng recordings folder: may espasyo pa para sa mga {n} minuto. Kapag napuno ito, hihinto ang recording at ang stream."
+msgstr[1] "Halos puno na ang disk ng recordings folder: may espasyo pa para sa mga {n} minuto. Kapag napuno ito, hihinto ang recording at ang stream."
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8174,9 +8200,27 @@ msgstr "Walang mahanap na folder na mapaglalagyan ng iyong data. Itakda ang RUST
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "Hindi magamit ang data folder na {path}: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "Hindi ma-save: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"Walang nakitang naka-save na kanta at service sa {folder}, pero may backup na ginawa {when}.\n"
+"\n"
+"Magsimula mula sa backup na iyon? Piliin ang No para magsimula sa walang lamang library; itatabi pa rin ang backup."
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "Nagsimula mula sa backup na ginawa {when}."
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "Hindi magamit ang backup na ginawa {when}, kaya nagsimulang walang laman ang app: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8439,6 +8483,10 @@ msgstr "Karaniwang output ng computer na ito"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "Hindi masimulan ang pakikinig sa stream: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "Naka-off ang pakikinig sa stream: tutunog ito sa output kung saan kinukuha ng stream ang tunog ng computer na ito, at mag-e-echo sa stream ang bawat tunog. Pumili ng ibang output (headphones) sa Settings → Livestream → Tunog."
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12608,6 +12656,14 @@ msgstr "Walang teksto sa clipboard. Kopyahin muna ang mga salita."
 msgid "{name} (imported)"
 msgstr "{name} (na-import)"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "Kulang ang bakanteng espasyo sa drive ng computer na ito para mabuksan ang theme pack na iyon."
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "Sira ang theme pack na ito."
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}, {amount}"
@@ -13009,12 +13065,16 @@ msgid "Practice stopped: {error}"
 msgstr "Huminto ang practice: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "Nakikinig… kumanta o magsabi ng isang linya."
+msgid "Starting…"
+msgstr "Nagsisimula…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "Hindi mapakinggan ang input na ito: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "Nakikinig… kumanta o magsabi ng isang linya."
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13937,6 +13997,18 @@ msgstr "ang mga pagbabago sa kantang “{name}”"
 #: src/undo.rs
 msgid "the last change"
 msgstr "ang huling pagbabago"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "hindi nabasa ang log ng paggamit ng kanta nang magsimula ang app, kaya hinayaan itong ganoon"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "Nasira ang log ng paggamit ng kanta para sa CCLI reporting. Itinatabi ang mga kantang nababasa pa, at itinatabi ang sirang file bilang {name} sa iyong data folder."
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "Hindi mabasa ang log ng paggamit ng kanta para sa CCLI reporting, kaya hinayaan itong ganoon at hindi maidadagdag dito ang mga kantang ipapakita hangga't hindi nagre-restart ang RustyPresenter. ({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"

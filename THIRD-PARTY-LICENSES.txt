@@ -5,7 +5,7 @@ RustyPresenter is built from the open-source Rust crates below. Each one is list
 under and the full text of that licence. Libraries loaded at run time (libmpv, FFmpeg, pdfium) and the bundled
 font follow at the end.
 
-MIT License (503 crates)
+MIT License (502 crates)
 Apache License 2.0 (27 crates)
 Unicode License v3 (26 crates)
 ISC License (19 crates)
@@ -2769,7 +2769,7 @@ SOFTWARE.
 ------------------------------------------------------------------------------------------------------------------
 MIT License
 Used by:
-  form_urlencoded 1.2.2
+  form_urlencoded 1.2.3
 
 Copyright (c) 2013-2016 The rust-url developers
 
@@ -2804,7 +2804,7 @@ Used by:
   data-url 0.3.2
   idna 1.1.0
   percent-encoding 2.3.2
-  url 2.5.8
+  url 2.5.9
 
 Copyright (c) 2013-2025 The rust-url developers
 
@@ -9416,7 +9416,6 @@ SOFTWARE.
 ------------------------------------------------------------------------------------------------------------------
 MIT License
 Used by:
-  quick-xml 0.38.4
   quick-xml 0.41.0
 
 The MIT License (MIT)

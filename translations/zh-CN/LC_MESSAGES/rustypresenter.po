@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible 一次最多返回 200 节经文；请选择较短的经文"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "这段经文太长了；请选择约 400 节以内"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} 不在此密钥的 API.Bible 套餐中；请在 API.Bible 控制台的 Plan 中添加"
 
@@ -6986,6 +6990,10 @@ msgstr "范围的结尾在开头之前。"
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "请先粘贴经文。"
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "这台电脑的磁盘空间不足，无法打开该聚会文件。"
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "只有 .pptx 和 .odp 文件可以作为可编辑幻灯片导入。请改为以图片方式添加。"
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "{total} 张幻灯片中只导入了前 {max} 张；如需全部导入，请以“图片”方式添加该文件。"
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "有 {n} 个对象无法转换；如需完全一致的外观，请使用“图片”。"
@@ -7410,6 +7422,10 @@ msgstr[0] "有 {n} 个对象无法转换；如需完全一致的外观，请使�
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "只有保存为 .pptx 的 PowerPoint 文件才能读取文字。请在 PowerPoint 中另存为 .pptx，或以图片形式添加。"
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "此文件的文字太多，RustyPresenter 无法导入。请改为以图片方式添加。"
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7650,6 +7666,10 @@ msgstr "这个二维码已经用过或太旧了。请在 RustyPresenter 中重�
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "输入遥控器密码（在 RustyPresenter 的 设置 → 遥控器和网络 中设定）。"
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "已有另一部手机在向直播发送声音。请先在那部手机上停止。"
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7773,6 +7793,11 @@ msgstr "录制文件夹所在磁盘只剩 {free}。录制一小时约需 {need}�
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "磁盘快满了，录制已停止。"
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "录制文件夹所在磁盘快满了：大约只够再录 {n} 分钟。磁盘满后，录制和直播都会停止。"
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8164,9 +8189,27 @@ msgstr "找不到用于保存数据的文件夹。请设置 RUSTYPRESENTER_DATA�
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "无法使用数据文件夹 {path}：{reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "无法保存：{reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"在 {folder} 中没有找到已保存的诗歌和聚会，但有一份 {when} 的备份。\n"
+"\n"
+"要从这份备份开始吗？选择“否”将以空的资料库开始；备份会保留。"
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "已从 {when} 的备份开始。"
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "无法使用 {when} 的备份，因此应用以空白状态启动：{reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8429,6 +8472,10 @@ msgstr "这台电脑的默认输出"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "无法开始收听直播：{error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "收听直播已关闭：它会在直播取用这台电脑声音的那个输出上播放，所有声音都会在直播中产生回声。请在“设置 → 直播 → 声音”中选择另一个输出（耳机）。"
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12565,6 +12612,14 @@ msgstr "剪贴板中没有文字。请先复制文字。"
 msgid "{name} (imported)"
 msgstr "{name}（已导入）"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "这台电脑的磁盘空间不足，无法打开该主题包。"
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "此主题包已损坏。"
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}，{amount}"
@@ -12964,12 +13019,16 @@ msgid "Practice stopped: {error}"
 msgstr "练习已停止：{error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "正在收听… 请唱一句或说一句。"
+msgid "Starting…"
+msgstr "正在启动…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "无法收听此输入：{error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "正在收听… 请唱一句或说一句。"
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13887,6 +13946,18 @@ msgstr "对诗歌“{name}”的更改"
 #: src/undo.rs
 msgid "the last change"
 msgstr "最后一次更改"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "应用启动时无法读取诗歌使用记录，因此保持原样未作改动"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "用于 CCLI 报告的诗歌使用记录已损坏。仍能读取的诗歌已保留，损坏的文件以 {name} 保存在你的数据文件夹中。"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "无法读取用于 CCLI 报告的诗歌使用记录，因此保持原样；在 RustyPresenter 重启之前显示的诗歌不会加入记录。（{reason}）"
 
 #: src/video/bench.rs
 msgid "Smooth"

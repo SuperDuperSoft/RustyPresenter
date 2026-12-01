@@ -6808,6 +6808,10 @@ msgid "API.Bible sends at most 200 verses at a time; choose a shorter passage"
 msgstr "API.Bible は一度に最大200節までしか送信しません。より短い聖書箇所を選んでください"
 
 #: src/bible/api_bible.rs
+msgid "that passage is too long; choose up to about 400 verses"
+msgstr "その聖書箇所は長すぎます。400節程度までにしてください"
+
+#: src/bible/api_bible.rs
 msgid "{translation} isn't on this key's API.Bible plan; add it under Plan in the API.Bible dashboard"
 msgstr "{translation} はこのキーの API.Bible プランに含まれていません。API.Bible ダッシュボードの「Plan」で追加してください"
 
@@ -6986,6 +6990,10 @@ msgstr "範囲の終わりが始まりより前になっています。"
 #: src/bible.rs
 msgid "Paste the verse text first."
 msgstr "先に聖句のテキストを貼り付けてください。"
+
+#: src/bundle.rs
+msgid "There is not enough room on this computer's drive to open that service file."
+msgstr "このコンピューターのドライブに空きが足りないため、その礼拝ファイルを開けません。"
 
 #: src/follow/audio.rs
 msgid "Auto-follow needs FFmpeg to hear the room. Download it in Settings → Livestream → Recording."
@@ -7403,6 +7411,10 @@ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictu
 msgstr "編集可能なスライドとして取り込めるのは .pptx と .odp ファイルだけです。代わりに画像として追加してください。"
 
 #: src/import/pptx_design.rs
+msgid "Only the first {max} of {total} slides came in; add the file as Pictures for the whole deck."
+msgstr "{total} 枚のスライドのうち、最初の {max} 枚だけを取り込みました。すべてのスライドを使うには、ファイルを「画像」として追加してください。"
+
+#: src/import/pptx_design.rs
 msgid "{n} object couldn't be converted; use Pictures for an exact look."
 msgid_plural "{n} objects couldn't be converted; use Pictures for an exact look."
 msgstr[0] "{n} 個のオブジェクトを変換できませんでした。見た目をそのまま保つには「画像」を使ってください。"
@@ -7410,6 +7422,10 @@ msgstr[0] "{n} 個のオブジェクトを変換できませんでした。見�
 #: src/import/pptx_text.rs
 msgid "Only PowerPoint files saved as .pptx can be read as words. Save it as .pptx in PowerPoint, or add it as pictures."
 msgstr "文字として読み込めるのは .pptx 形式で保存された PowerPoint ファイルのみです。PowerPoint で .pptx として保存するか、画像として追加してください。"
+
+#: src/import/pptx_text.rs
+msgid "This file has more words than RustyPresenter can bring in. Add it as pictures instead."
+msgstr "このファイルは文字が多すぎて、RustyPresenter で取り込めません。代わりに画像として追加してください。"
 
 #: src/import/propresenter.rs
 msgid "ProPresenter 7 files aren't supported yet; export as text or ProPresenter 6"
@@ -7650,6 +7666,10 @@ msgstr "この QR コードは使用済みか、古すぎます。RustyPresenter
 msgid "Type the remote's password (set in RustyPresenter's Settings → Remote and network)."
 msgstr "リモコンのパスワードを入力してください（RustyPresenter の 設定 → リモコンとネットワーク で設定したもの）。"
 
+#: src/network/phone_mic.rs
+msgid "Another phone is already sending sound to the stream. Stop it there first."
+msgstr "別のスマートフォンがすでに配信に音を送っています。先にそちらで停止してください。"
+
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
 msgstr ""
@@ -7773,6 +7793,11 @@ msgstr "録画フォルダーのディスクの空きが{free}しかありませ
 #: src/record/mod.rs
 msgid "The disk is almost full, so the recording stopped."
 msgstr "ディスクがほぼいっぱいのため、録画を停止しました。"
+
+#: src/record/mod.rs
+msgid "The recordings folder's disk is nearly full: room for about {n} more minute. When it is full, the recording and the stream stop."
+msgid_plural "The recordings folder's disk is nearly full: room for about {n} more minutes. When it is full, the recording and the stream stop."
+msgstr[0] "録画フォルダーのディスクがもうすぐいっぱいです。残りは約 {n} 分です。いっぱいになると、録画と配信が止まります。"
 
 #: src/record/mod.rs
 msgid "The recording could not start: {why}"
@@ -8164,9 +8189,27 @@ msgstr "データを保存するフォルダーが見つかりません。RUSTYP
 msgid "Cannot use the data folder {path}: {reason}"
 msgstr "データフォルダー {path} を使用できません: {reason}"
 
-#: src/startup.rs src/store.rs
+#: src/startup.rs
 msgid "Could not save: {reason}"
 msgstr "保存できませんでした: {reason}"
+
+#: src/startup.rs
+msgid ""
+"No saved songs and services were found in {folder}, but there is a backup made {when}.\n"
+"\n"
+"Start from that backup? Choose No to start with an empty library; the backup is kept."
+msgstr ""
+"{folder} に保存された曲と礼拝が見つかりませんでしたが、{when} に作成されたバックアップがあります。\n"
+"\n"
+"そのバックアップから始めますか？「いいえ」を選ぶと空のライブラリで始まります。バックアップはそのまま残ります。"
+
+#: src/startup.rs
+msgid "Started from the backup made {when}."
+msgstr "{when} に作成されたバックアップから始めました。"
+
+#: src/startup.rs
+msgid "The backup made {when} could not be used, so the app started empty: {reason}"
+msgstr "{when} に作成されたバックアップを使えなかったため、空の状態で起動しました: {reason}"
 
 #: src/startup.rs
 msgid ""
@@ -8429,6 +8472,10 @@ msgstr "このコンピューターの通常の出力"
 #: src/stream/listen.rs
 msgid "Listening to the stream could not start: {error}"
 msgstr "配信の音を聞く機能を開始できませんでした: {error}"
+
+#: src/stream/listen.rs
+msgid "Listening to the stream is off: it would play on the output the stream takes this computer's sound from, and every sound would echo on the stream. Choose another output (headphones) in Settings → Livestream → Sound."
+msgstr "配信の音を聞く機能はオフです。配信がこのコンピューターの音を取っている出力で再生されるため、すべての音が配信にこだましてしまいます。「設定 → ライブ配信 → サウンド」で別の出力（ヘッドホン）を選んでください。"
 
 #: src/stream/mod.rs
 msgid "{name} takes at most {most}: it gets a smaller copy, made by this computer while live."
@@ -12565,6 +12612,14 @@ msgstr "クリップボードにテキストがありません。先に文字を
 msgid "{name} (imported)"
 msgstr "{name}（取り込み）"
 
+#: src/transfer.rs
+msgid "There is not enough room on this computer's drive to open that theme pack."
+msgstr "このコンピューターのドライブに空きが足りないため、そのテーマパックを開けません。"
+
+#: src/transfer.rs
+msgid "This theme pack is damaged."
+msgstr "このテーマパックは壊れています。"
+
 #: src/transpose.rs
 msgid "{from} → {to}, {amount}"
 msgstr "{from} → {to}、{amount}"
@@ -12964,12 +13019,16 @@ msgid "Practice stopped: {error}"
 msgstr "練習が停止しました: {error}"
 
 #: src/ui/dialogs/settings_follow.rs
-msgid "Listening… sing or say a line."
-msgstr "聞き取り中… 1行歌うか話してください。"
+msgid "Starting…"
+msgstr "開始中…"
 
 #: src/ui/dialogs/settings_follow.rs
 msgid "Can't listen to this input: {error}"
 msgstr "この入力を聞き取れません: {error}"
+
+#: src/ui/dialogs/settings_follow.rs
+msgid "Listening… sing or say a line."
+msgstr "聞き取り中… 1行歌うか話してください。"
 
 #: src/ui/dialogs/settings_graphics.rs
 msgid "Yes, test now"
@@ -13887,6 +13946,18 @@ msgstr "曲「{name}」への変更"
 #: src/undo.rs
 msgid "the last change"
 msgstr "最後の変更"
+
+#: src/usage/mod.rs
+msgid "the song use log could not be read when the app started, so it was left as it is"
+msgstr "アプリの起動時に曲の使用記録を読み込めなかったため、そのままにしてあります"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting was damaged. The songs that could still be read are kept, and the damaged file is kept as {name} in your data folder."
+msgstr "CCLI 報告用の曲の使用記録が壊れていました。読み込めた曲は残してあり、壊れたファイルはデータフォルダーに {name} として保存してあります。"
+
+#: src/usage/mod.rs
+msgid "The song use log for CCLI reporting could not be read, so it is left as it is and songs shown until RustyPresenter restarts are not added to it. ({reason})"
+msgstr "CCLI 報告用の曲の使用記録を読み込めなかったため、そのままにしてあります。RustyPresenter を再起動するまでに表示した曲は記録に追加されません。({reason})"
 
 #: src/video/bench.rs
 msgid "Smooth"
