@@ -46,7 +46,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A finished build is reused while the scripts, pins and this workflow (toolchain and
       # system packages) are unchanged. common.sh builds under packaging/out/libmpv.
