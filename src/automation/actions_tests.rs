@@ -141,17 +141,17 @@ fn message_hide_after_auto_hides_unless_replaced() {
     let values = BTreeMap::from([("Number".into(), "3".into())]);
     cmd(&app, Command::ShowMessage { template: NURSERY_ID, values: values.clone(), seen_clear: epoch(&app) }, None);
     let now = Utc::now();
-    app.automation_tick(now + TimeDelta::seconds(5));
+    app.automation_tick(crate::timers::Now::from(now + TimeDelta::seconds(5)));
     assert_eq!(keys(&app), [slots::MESSAGE_KEY]);
     let v = version(&app);
-    app.automation_tick(now + TimeDelta::seconds(16));
+    app.automation_tick(crate::timers::Now::from(now + TimeDelta::seconds(16)));
     assert!(keys(&app).is_empty());
     assert_eq!(version(&app), v + 1, "one bump");
     // Replaced by one with no auto-hide: the old time does nothing.
     cmd(&app, Command::ShowMessage { template: NURSERY_ID, values, seen_clear: epoch(&app) }, None);
     let custom = BTreeMap::from([("Message".into(), "Hi".into())]);
     cmd(&app, Command::ShowMessage { template: crate::automation::messages::CUSTOM_ID, values: custom, seen_clear: epoch(&app) }, None);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(20));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(20)));
     assert_eq!(keys(&app), [slots::MESSAGE_KEY]);
     assert_eq!(app.automation.lock().unwrap().last_message, Some(crate::automation::messages::CUSTOM_ID));
     // Clear All takes it down, and the bookkeeping goes with it.
@@ -239,6 +239,29 @@ fn same_id_runs_once() {
     assert_eq!(app.automation.lock().unwrap().timers[&STOPWATCH_ID].run, run);
 }
 
+/// B80: the computer's clock jumps an hour while a message waits to hide and a countdown runs: both keep counting
+/// on the steady clock, so neither ends early or late.
+#[test]
+fn a_clock_jump_does_not_hide_a_message_or_end_a_countdown_early() {
+    let app = test_app();
+    let mut t = app.data().automation.messages[0].clone();
+    t.hide_after_secs = Some(15);
+    act(&app, "automation/message/save", serde_json::to_value(&t).unwrap()).unwrap();
+    let def = TimerDef { name: "Short".into(), kind: Lenient::Known(TimerKind::Duration { secs: 30 }), at_zero: Lenient::Known(AtZero::HideFromRoom), ..TimerDef::default() };
+    let id: Uuid = serde_json::from_value(act(&app, "automation/timer/save", serde_json::to_value(def).unwrap()).unwrap()["id"].clone()).unwrap();
+    act(&app, "timer/start", serde_json::json!({ "id": id })).unwrap();
+    cmd(&app, Command::ShowMessage { template: NURSERY_ID, values: BTreeMap::from([("Number".into(), "3".into())]), seen_clear: epoch(&app) }, None);
+    let jumped = |secs: i64, by: TimeDelta| Now { wall: Utc::now() + by, steady: crate::timers::steady_now() + TimeDelta::seconds(secs) };
+    app.automation_tick(jumped(5, TimeDelta::hours(1)));
+    assert_eq!(keys(&app), [slots::MESSAGE_KEY], "an hour on by the clock, 5 s by the steady one");
+    assert_eq!(snapshot(&app, id).state, TimerState::Running);
+    assert!((24_000..=26_000).contains(&snapshot(&app, id).value_ms), "{}", snapshot(&app, id).value_ms);
+    app.automation_tick(jumped(16, -TimeDelta::hours(1)));
+    assert!(keys(&app).is_empty(), "set back an hour: it still hides on time");
+    app.automation_tick(jumped(31, -TimeDelta::hours(1)));
+    assert_eq!(snapshot(&app, id).state, TimerState::Finished);
+}
+
 #[test]
 fn at_zero_rejects_a_macro_that_changes_slides() {
     let app = test_app();
@@ -255,9 +278,9 @@ fn at_zero_hides_the_timer_from_the_room() {
     let id: Uuid = serde_json::from_value(act(&app, "automation/timer/save", serde_json::to_value(t).unwrap()).unwrap()["id"].clone()).unwrap();
     act(&app, "timer/start", serde_json::json!({ "id": id })).unwrap();
     cmd(&app, Command::ShowTimer { timer: id, seen_clear: epoch(&app) }, None);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(2));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(2)));
     assert_eq!(keys(&app), [slots::timer_key(id)]);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(6));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(6)));
     assert!(keys(&app).is_empty());
     assert_eq!(snapshot(&app, id).state, TimerState::Finished);
 }
@@ -300,16 +323,16 @@ fn auto_advances_with_room_closed_and_loops() {
     let item = advancing(&app, 3, true);
     show(&app, item, 0);
     let t = Utc::now();
-    app.automation_tick(t + TimeDelta::seconds(5));
+    app.automation_tick(crate::timers::Now::from(t + TimeDelta::seconds(5)));
     assert_eq!(slide(&app), Some((item, 0)));
-    app.automation_tick(t + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(t + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 1)));
     let (manual, v) = { let l = app.live(); (l.manual_version, l.version) };
     assert_eq!(manual, v - 1, "a slide turn isn't a hand change");
     // The interval starts again when the slide turned (now), so 8 s after now.
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 2)));
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 0)), "starts over");
 }
 
@@ -318,11 +341,11 @@ fn auto_advance_stops_on_last_without_loop_and_on_clear() {
     let app = test_app();
     let item = advancing(&app, 2, false);
     show(&app, item, 1);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 1)));
     show(&app, item, 0);
     cmd(&app, Command::ClearSlide, None);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 0)), "a cleared slide layer stops it");
 }
 
@@ -332,14 +355,14 @@ fn auto_advance_waits_for_the_room_and_a_message_does_not_restart_it() {
     let item = advancing(&app, 3, true);
     let _room = app.screen_guard("room");
     show(&app, item, 0);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(20));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(20)));
     assert_eq!(slide(&app), Some((item, 0)), "nothing is due before the room commits");
     let v = version(&app);
     app.room_event(RoomEvent::Committed { version: v });
     let t = Utc::now();
     let custom = BTreeMap::from([("Message".into(), "Hi".into())]);
     cmd(&app, Command::ShowMessage { template: crate::automation::messages::CUSTOM_ID, values: custom, seen_clear: epoch(&app) }, None);
-    app.automation_tick(t + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(t + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 1)));
 }
 
@@ -349,7 +372,7 @@ fn next_after_auto_next_is_stale() {
     let item = advancing(&app, 3, true);
     show(&app, item, 0);
     let v = version(&app);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert!(!cmd(&app, Command::Next, Some(v)).ok);
 }
 
@@ -359,11 +382,11 @@ fn auto_set_pauses_and_resumes() {
     let item = advancing(&app, 3, true);
     show(&app, item, 0);
     act(&app, "auto/set", serde_json::json!({ "on": false })).unwrap();
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 0)));
     assert!(app.timers().auto.is_some_and(|a| a.paused));
     act(&app, "auto/set", serde_json::json!({ "on": true })).unwrap();
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((item, 1)));
 }
 
@@ -383,16 +406,16 @@ fn preservice_end_first_item_only_when_untouched() {
     assert_eq!(slide(&app), Some((lp, 0)));
     assert!(keys(&app).contains(&slots::timer_key(PRE_SERVICE_TIMER_ID)));
     // The loop turning by itself is not someone taking over.
-    app.automation_tick(Utc::now() + TimeDelta::seconds(9));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(9)));
     assert_eq!(slide(&app), Some((lp, 1)));
-    app.automation_tick(Utc::now() + TimeDelta::minutes(31));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::minutes(31)));
     assert_eq!(slide(&app), Some((first, 0)));
     assert!(!keys(&app).contains(&slots::timer_key(PRE_SERVICE_TIMER_ID)));
 
     // Again, but the operator takes an item by hand first: only the countdown hides.
     run_macro(&app, PRE_SERVICE_MACRO_ID, Some(version(&app)), None);
     show(&app, first, 0);
-    app.automation_tick(Utc::now() + TimeDelta::minutes(31));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::minutes(31)));
     assert_eq!(slide(&app), Some((first, 0)));
     assert_eq!(app.live().notice, Some(strings::countdown_ended_nothing_else()));
 }
@@ -425,7 +448,7 @@ fn video_and_audio_timers_follow_what_plays() {
         live.audio_status = Some(PlayStatus { inst: 6, state: PlayState::Paused, position: 5.0, duration: 65.0 });
     }
     app.automation_changed();
-    assert!(!app.automation_tick(Utc::now()), "a video playing keeps the ticker awake for its timer");
+    assert!(!app.automation_tick(crate::timers::Now::from(Utc::now())), "a video playing keeps the ticker awake for its timer");
     let s = snapshot(&app, vid);
     assert_eq!((s.state, crate::timers::text(s.value_ms)), (TimerState::Running, "1:00".to_string()));
     let s = snapshot(&app, aid);
@@ -481,13 +504,13 @@ fn calendar_entry_starts_the_countdown_when_its_time_comes() {
     let entry: CalendarEntry = app.data().automation.calendar[0].clone();
     // The next 10:45 on this computer's clock, whatever its time zone.
     let due = next_due(&entry, Utc::now(), &Local).unwrap();
-    app.automation_tick(due - TimeDelta::seconds(30));
+    app.automation_tick(crate::timers::Now::from(due - TimeDelta::seconds(30)));
     assert_eq!(snapshot(&app, SERMON_ID).state, TimerState::Stopped);
-    assert!(!app.automation_tick(due - TimeDelta::seconds(3)), "due soon: the ticker stays awake");
-    app.automation_tick(due + TimeDelta::milliseconds(200));
+    assert!(!app.automation_tick(crate::timers::Now::from(due - TimeDelta::seconds(3))), "due soon: the ticker stays awake");
+    app.automation_tick(crate::timers::Now::from(due + TimeDelta::milliseconds(200)));
     assert_eq!(snapshot(&app, SERMON_ID).state, TimerState::Running, "it ran at its time");
     act(&app, "timer/reset", serde_json::json!({ "id": SERMON_ID })).unwrap();
-    app.automation_tick(due + TimeDelta::seconds(1));
+    app.automation_tick(crate::timers::Now::from(due + TimeDelta::seconds(1)));
     assert_eq!(snapshot(&app, SERMON_ID).state, TimerState::Stopped, "once only");
     // Try it now runs it at once.
     let r = act(&app, "automation/calendar/run", serde_json::json!({ "id": id })).unwrap();
@@ -621,17 +644,17 @@ fn a_powerpoint_slides_own_time_turns_it_and_stops_on_the_last() {
     let r = act(&app, "service/add", serde_json::json!({ "item": { "kind": "deck", "deck_id": deck_id } })).unwrap();
     let item: Uuid = serde_json::from_value(r["id"].clone()).unwrap();
     show(&app, item, 0);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(4));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(4)));
     assert_eq!(slide(&app), Some((item, 0)));
-    app.automation_tick(Utc::now() + TimeDelta::seconds(6));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(6)));
     assert_eq!(slide(&app), Some((item, 1)));
-    app.automation_tick(Utc::now() + TimeDelta::seconds(6));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(6)));
     assert_eq!(slide(&app), Some((item, 2)));
-    app.automation_tick(Utc::now() + TimeDelta::seconds(60));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(60)));
     assert_eq!(slide(&app), Some((item, 2)), "stops on the last slide");
     show(&app, item, 0);
     cmd(&app, Command::ClearSlide, None);
-    app.automation_tick(Utc::now() + TimeDelta::seconds(60));
+    app.automation_tick(crate::timers::Now::from(Utc::now() + TimeDelta::seconds(60)));
     assert_eq!(slide(&app), Some((item, 0)), "a cleared slide layer stops it");
     // A call without times leaves them.
     act(&app, "deck/transitions", serde_json::json!({ "id": deck_id, "transitions": [] })).unwrap();

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 pub async fn ticker(app: Arc<App>) {
     loop {
-        let idle = app.automation_tick(chrono::Utc::now());
+        let idle = app.automation_tick(crate::timers::Now::read());
         if idle {
             // Woken by every timer action, show, arm and data change; the timeout keeps a missed wake harmless.
             let _ = tokio::time::timeout(Duration::from_secs(5), app.ticker_wake.notified()).await;

@@ -392,13 +392,13 @@ impl App {
             self.set_notice(&super::strings::music_failed(&why));
         }
         self.music_sync();
-        self.publish_timers(Utc::now(), matches!(r.state, PlayState::Ended | PlayState::Error));
+        self.publish_timers(crate::timers::Now::read(), matches!(r.state, PlayState::Ended | PlayState::Error));
     }
 
     /// Tells the player what to play, and every screen the new readout.
     pub(crate) fn music_changed(&self) {
         self.music_sync();
-        self.publish_timers(Utc::now(), true);
+        self.publish_timers(crate::timers::Now::read(), true);
         self.ticker_wake.notify_one();
     }
 

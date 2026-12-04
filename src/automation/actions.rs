@@ -12,7 +12,7 @@ use crate::automation::{Automation, apply_preservice, slide_actions, slots, stri
 use crate::lenient::Lenient;
 use crate::live::{BatchStep, Command, Envelope, Live, MediaLayer, Outcome, PlayState};
 use crate::model::Data;
-use crate::timers::{AtZero, Builtin, MediaClock, MediaLeft, PRE_SERVICE_TIMER_ID, SetNow, StartCtx, TimeOfDay, TimerDef, TimerKind, TimersView};
+use crate::timers::{AtZero, Builtin, MediaClock, MediaLeft, Now, PRE_SERVICE_TIMER_ID, SetNow, StartCtx, TimeOfDay, TimerDef, TimerKind, TimersView};
 use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -145,7 +145,7 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
             {
                 let data = app.data();
                 let live = app.live();
-                app.automation.lock().unwrap().auto.set_on(on, advance_input(&data, &live).as_ref(), Utc::now());
+                app.automation.lock().unwrap().auto.set_on(on, advance_input(&data, &live).as_ref(), crate::timers::steady_now());
             }
             app.automation_changed();
             Ok(json!({}))
@@ -289,7 +289,7 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
 }
 
 /// A timer step or control, applied to the runtime. `clear_epoch` is what a start captures.
-fn timer_op(rt: &mut AutomationRuntime, data: &Data, def: &TimerDef, op: &str, set: Option<SetNow>, now: DateTime<Utc>, clear_epoch: u64) -> Result<(), String> {
+fn timer_op(rt: &mut AutomationRuntime, data: &Data, def: &TimerDef, op: &str, set: Option<SetNow>, now: Now, clear_epoch: u64) -> Result<(), String> {
     let ctx = StartCtx { now, tz: &Local, starts_at: starts_at(data), clear_epoch };
     match op {
         "timer/start" => rt.run_mut(def.id).start(def, &ctx),
@@ -337,7 +337,7 @@ impl App {
             let data = self.data();
             let epoch = self.live().clear_epoch;
             let def = data.automation.timers.iter().find(|t| t.id == id).ok_or_else(strings::timer_gone)?;
-            timer_op(&mut self.automation.lock().unwrap(), &data, def, op, set, Utc::now(), epoch)?;
+            timer_op(&mut self.automation.lock().unwrap(), &data, def, op, set, Now::read(), epoch)?;
         }
         self.automation_changed();
         Ok(())
@@ -345,21 +345,21 @@ impl App {
 
     /// Something the ticker should look at changed: publish now and wake it.
     pub(crate) fn automation_changed(&self) {
-        self.publish_timers(Utc::now(), true);
+        self.publish_timers(Now::read(), true);
         self.ticker_wake.notify_one();
     }
 
     /// Sends `Update::Timers` when the readout changed (`force`: even within 250 ms of the last).
-    pub(crate) fn publish_timers(&self, now: DateTime<Utc>, force: bool) {
+    pub(crate) fn publish_timers(&self, now: Now, force: bool) {
         let sent = {
             let data = self.data();
             let live = self.live();
             let mut rt = self.automation.lock().unwrap();
-            let auto = rt.auto.readout(now);
+            let auto = rt.auto.readout(now.steady);
             let media = media_left(&live, &rt.music);
             let music = rt.music.readout(&data.automation.music);
             let view = rt.view_with(&data.automation.timers, now, &Local, starts_at(&data), auto, &media, music);
-            if force { rt.offer_now(view, now) } else { rt.offer(view, now) }
+            if force { rt.offer_now(view, now.steady) } else { rt.offer(view, now.steady) }
         };
         if let Some(v) = sent { let _ = self.tx.send(Update::Timers(v)); }
     }
@@ -369,18 +369,18 @@ impl App {
     /// committed this version. Takes the locks itself.
     pub(crate) fn automation_after(&self, committed: Option<u64>) {
         self.slide_actions_fire();
-        let now = Utc::now();
+        let now = Now::read();
         {
             let data = self.data();
             let mut live = self.live();
             let mut rt = self.automation.lock().unwrap();
             if let Some((item, map)) = live.adopted.take() { rt.on_adopt(item, &map) }
             let input = advance_input(&data, &live);
-            rt.auto.reconcile(input.as_ref(), now);
+            rt.auto.reconcile(input.as_ref(), now.steady);
             // With no room window nothing ever commits: count the change as committed when it is made.
             let closed = self.room_conns.load(Ordering::Relaxed) == 0;
             let c = committed.or(closed.then_some(live.version));
-            if let Some(c) = c { rt.auto.on_committed(c, input.as_ref(), now) }
+            if let Some(c) = c { rt.auto.on_committed(c, input.as_ref(), now.steady) }
             let up = slots::shown_message(&live.frame.overlays);
             if up.is_some() && up != rt.message_up {
                 let shown = live.frame.overlays.iter().find_map(|s| match &s.source {
@@ -389,7 +389,7 @@ impl App {
                 });
                 if let (Some(shown_id), Some(template)) = (up, shown) {
                     let hide = data.automation.messages.iter().find(|t| t.id == template).and_then(|t| t.hide_after_secs);
-                    rt.message_shown(template, shown_id, hide, now);
+                    rt.message_shown(template, shown_id, hide, now.steady);
                 }
             }
             rt.message_up = up;
@@ -405,7 +405,7 @@ impl App {
     /// change, then the stage steps (spec §5.3). Returns the outcome and the operator's toast.
     pub fn run_macro(&self, env: &Envelope) -> (Outcome, Option<(String, bool)>) {
         let Command::RunMacro { macro_id, seen_clear } = env.cmd else { return (fail(0, strings::macro_gone()), None) };
-        let now = Utc::now();
+        let now = Now::read();
         let (out, toast, stage) = {
             let data = self.data();
             let mut live = self.live();
@@ -424,7 +424,7 @@ impl App {
         if ok {
             self.after_command();
             // Its timer steps show at once, not on the ticker's next wake.
-            self.publish_timers(Utc::now(), true);
+            self.publish_timers(Now::read(), true);
         }
         (out, toast)
     }
@@ -432,12 +432,12 @@ impl App {
     /// The body of a macro run with the locks held. `at_zero`: the timer whose zero runs it (its name).
     #[allow(clippy::too_many_arguments)]
     fn run_resolved(&self, data: &Data, live: &mut Live, rt: &mut AutomationRuntime, m: &Macro, id: &str, base: Option<u64>,
-        seen_clear: Option<u64>, now: DateTime<Utc>, at_zero: Option<&str>) -> Result<(Outcome, Option<(String, bool)>, Vec<PlannedStep>), String> {
+        seen_clear: Option<u64>, now: Now, at_zero: Option<&str>) -> Result<(Outcome, Option<(String, bool)>, Vec<PlannedStep>), String> {
         let items: Vec<(Uuid, String)> = data.service().map(|s| s.items.iter().map(|i| (i.id, crate::slides::build_item(data, i).0)).collect()).unwrap_or_default();
         let overlays: Vec<Uuid> = data.overlays.iter().map(|o| o.id).collect();
         let layouts: Vec<Uuid> = crate::stage::presets::builtins().iter().chain(&data.stage_layouts).map(|l| l.id).collect();
         let ctx = ResolveCtx { timers: &data.automation.timers, runs: &rt.timers, templates: &data.automation.messages, overlays: &overlays,
-            stage_layouts: &layouts, screen_views: &[], items: &items, now, tz: &Local, starts_at: starts_at(data) };
+            stage_layouts: &layouts, screen_views: &[], items: &items, now: now.wall, tz: &Local, starts_at: starts_at(data) };
         let resolved = resolve(m, &ctx)?;
         if resolved.relative && base.is_none() { return Ok((fail(live.version, strings::stale_try_again()), None, vec![])) }
         let epoch = live.clear_epoch;
@@ -487,7 +487,7 @@ impl App {
                 PlannedStep::TimerPause { timer } => timer_op(rt, data, def(timer)?, "timer/pause", None, now, epoch),
                 PlannedStep::TimerReset { timer } => timer_op(rt, data, def(timer)?, "timer/reset", None, now, epoch),
                 PlannedStep::TimerRestart { timer, .. } => timer_op(rt, data, def(timer)?, "timer/restart", None, now, epoch),
-                PlannedStep::AutoAdvance { on } => { rt.auto.set_on(*on, input.as_ref(), now); Ok(()) }
+                PlannedStep::AutoAdvance { on } => { rt.auto.set_on(*on, input.as_ref(), now.steady); Ok(()) }
                 PlannedStep::ScreenView { .. } => Err(strings::screen_views_not_yet()),
                 PlannedStep::PlayPlaylist { .. } => Err(slide_actions::playlists_not_ready()),
                 PlannedStep::GoToSlide { .. } => Err(crate::tr!("Nothing is live yet.")),
@@ -533,7 +533,7 @@ impl App {
             if steps.is_empty() { return }
             let m = slide_actions::as_macro(&data.automation, slide_actions::run_name(c.slide), steps);
             let (base, seen) = (Some(live.version), Some(live.clear_epoch));
-            let r = self.run_resolved(&data, &mut live, &mut rt, &m, &format!("slide-{}", Uuid::new_v4()), base, seen, Utc::now(), None);
+            let r = self.run_resolved(&data, &mut live, &mut rt, &m, &format!("slide-{}", Uuid::new_v4()), base, seen, Now::read(), None);
             rt.slide_went = live.went;
             match r {
                 Ok((o, _, stage)) => (o.ok && !o.duplicate, stage),
@@ -543,7 +543,7 @@ impl App {
         for s in stage { self.stage_step(s) }
         if ran {
             self.after_command();
-            self.publish_timers(Utc::now(), true);
+            self.publish_timers(Now::read(), true);
         }
     }
 
@@ -574,14 +574,14 @@ impl App {
 
     /// One wake of the ticker at `now`: fire what is due, then publish the readout. True when nothing runs, so
     /// the ticker can sleep until woken.
-    pub fn automation_tick(&self, now: DateTime<Utc>) -> bool {
+    pub fn automation_tick(&self, now: Now) -> bool {
         let (dues, hides, next, calendar) = {
             let data = self.data();
             let _live = self.live();
             let mut rt = self.automation.lock().unwrap();
             let dues = rt.zero_crossings(&data.automation.timers, now);
-            let calendar = rt.calendar.due(&data.automation.calendar, now, &Local);
-            (dues, rt.due_hides(now), rt.auto.due(now), calendar)
+            let calendar = rt.calendar.due(&data.automation.calendar, now.wall, &Local);
+            (dues, rt.due_hides(now.steady), rt.auto.due(now.steady), calendar)
         };
         for (id, _) in calendar {
             match self.calendar_run(id, now) {
@@ -589,7 +589,7 @@ impl App {
                 Err(e) => self.set_notice(&e),
             }
         }
-        self.music_save_volume(now);
+        self.music_save_volume(now.wall);
         for d in dues {
             match d {
                 Due::TimerAtZero { timer, run } => self.timer_at_zero(timer, run, now),
@@ -597,19 +597,19 @@ impl App {
             }
         }
         for shown in hides { self.auto_hide(shown) }
-        if let Some(req) = next { self.auto_next(req, now) }
+        if let Some(req) = next { self.auto_next(req, now.steady) }
         self.publish_timers(now, false);
         let data = self.data();
         let live = self.live();
         let rt = self.automation.lock().unwrap();
         // A calendar entry due in a few seconds, or a volume waiting to be saved, keeps the ticker awake.
-        let soon = super::calendar::CalendarState::soon(&data.automation.calendar, now, &Local) || rt.music.volume.is_some()
+        let soon = super::calendar::CalendarState::soon(&data.automation.calendar, now.wall, &Local) || rt.music.volume.is_some()
             || media_ticking(&data.automation.timers, &media_left(&live, &rt.music));
         !soon && rt.is_idle(&data.automation.timers, &slots::room_timers(&live.frame.overlays), self.automation_watching.load(Ordering::Relaxed))
     }
 
     /// Runs calendar entry `id` now (N17), as its time came or from "Try it now". Returns the operator's note.
-    pub fn calendar_run(&self, id: Uuid, now: DateTime<Utc>) -> Result<String, String> {
+    pub fn calendar_run(&self, id: Uuid, now: Now) -> Result<String, String> {
         let (out, toast, stage) = {
             let data = self.data();
             let mut live = self.live();
@@ -627,7 +627,7 @@ impl App {
         if !out.ok { return Err(out.error.unwrap_or_default()) }
         for s in stage { self.stage_step(s) }
         if !out.duplicate { self.after_command() }
-        self.publish_timers(Utc::now(), true);
+        self.publish_timers(Now::read(), true);
         Ok(toast)
     }
 
@@ -658,7 +658,7 @@ impl App {
         if moved { self.after_command() }
     }
 
-    fn timer_at_zero(&self, timer: Uuid, run: u64, now: DateTime<Utc>) {
+    fn timer_at_zero(&self, timer: Uuid, run: u64, now: Now) {
         let (def, seen) = {
             let data = self.data();
             let rt = self.automation.lock().unwrap();

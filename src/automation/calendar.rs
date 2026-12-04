@@ -159,7 +159,7 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
         }
         "automation/calendar/run" => {
             let id = parse(body)?["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).ok_or_else(|| bad(crate::tr!("Bad request: {error}", error = "id")))?;
-            let toast = app.calendar_run(id, Utc::now()).map_err(bad)?;
+            let toast = app.calendar_run(id, crate::timers::Now::read()).map_err(bad)?;
             Ok(json!({ "toast": toast }))
         }
         _ => Err(ActionError { status: 404, message: "unknown action".into() }),
