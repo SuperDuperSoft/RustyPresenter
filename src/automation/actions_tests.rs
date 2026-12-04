@@ -606,8 +606,34 @@ fn start_countdown_sets_the_stage_layout_too() {
     let r = run_macro(&app, PRE_SERVICE_MACRO_ID, Some(version(&app)), Some(epoch(&app).unwrap()));
     // Near midnight that time has passed, and the macro is refused.
     if Local::now().date_naive() == (Local::now() + TimeDelta::minutes(61)).date_naive() {
-        assert_eq!(app.data().settings.stage.layout, layout, "{r}");
+        // For the countdown only (nothing else is live): the stage default stays Automatic.
+        assert_eq!(app.stage_for_now().map(|f| f.layout), Some(layout), "{r}");
+        assert_eq!(app.data().settings.stage.layout, crate::stage::presets::AUTOMATIC);
     }
+}
+
+/// December 4, 2026: a macro's stage layout holds for the live item only, like the top bar's pick, so a song's
+/// "Stage: Band" can't leave a PowerPoint without its notes.
+#[test]
+fn a_macros_stage_layout_holds_for_the_live_item_only() {
+    use crate::stage::presets::{AUTOMATIC, BAND};
+    let app = test_app();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    {
+        let mut d = app.data();
+        let item = |id| crate::model::ServiceItem { id, kind: crate::model::ItemKind::Text { title: "Welcome".into(), body: "Hello".into(), layout: Default::default() }, background: None, notes: String::new(), theme: None };
+        d.services[0].items.extend([item(a), item(b)]);
+    }
+    let show = |id| { let base = app.live_view().version; assert!(app.command(Envelope { id: Uuid::new_v4().to_string(), base: Some(base), cmd: Command::Show { item_id: id, slide: 0 } }).ok) };
+    show(a);
+    let m = save_macro(&app, "Band", vec![MacroStep::StageLayout { layout: BAND }]);
+    let r = run_macro(&app, m, Some(version(&app)), None);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(app.stage_for_now(), Some(crate::stage::auto::ForNow { layout: BAND, item: Some(a) }));
+    assert_eq!(app.data().settings.stage.layout, AUTOMATIC, "the stage default is kept");
+    show(b);
+    let _ = app.live_view();
+    assert_eq!(app.stage_for_now(), None, "let go once another item is live");
 }
 
 #[test]

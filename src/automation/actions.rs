@@ -559,9 +559,12 @@ impl App {
         match step {
             PlannedStep::StageMessageShow { text } => self.set_stage_message(text.trim()),
             PlannedStep::StageMessageHide => self.set_stage_message(""),
-            // The stage default; a layout the top bar picked for the live item is let go, so the step is seen.
-            PlannedStep::StageLayout { layout } => self.set_stage_default(layout),
-            // "Let the stage layout follow the slides": Automatic (`stage::auto`).
+            // A layout for the live item only, as the top bar picks one (`stage::auto::ForNow`): the screen steps
+            // have gone first, so a pre-service countdown's layout holds for its walk-in loop (or while nothing is
+            // live) and is let go when the first real item goes live. The stage default is never changed, so a
+            // macro or slide action can't leave the stage stuck in one layout for every later song or PowerPoint.
+            PlannedStep::StageLayout { layout } => self.set_stage_for_now(Some(layout)),
+            // "Let the stage layout follow the slides": the stage default becomes Automatic (`stage::auto`).
             PlannedStep::StageLayoutAuto => self.set_stage_default(crate::stage::presets::AUTOMATIC),
             PlannedStep::StreamScene { scene } => self.set_stream_scene(scene),
             PlannedStep::CameraPosition { camera, position } => self.move_camera(camera, position),

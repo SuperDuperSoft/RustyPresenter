@@ -2092,3 +2092,27 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
 - **Not verified by a person:** the Settings → Stage screen lists and the top bar menu's new line on a real screen,
   the stage window and a phone switching layouts during a real service, and the move to Automatic on a real
   `data.json`.
+
+### December 4, 2026 — Automatic stage layout: review fixes (branch `stage-auto`)
+
+- **Macros, slide actions and the pre-service countdown** that set a stage layout now pick it for the live item only,
+  like the top bar (`set_stage_for_now`), instead of changing the stage default. The countdown's layout holds for
+  its walk-in loop (or while nothing is live) and is let go when the first real item goes live, so it can't leave
+  songs and the PowerPoint in "Clock and countdown" for the rest of the service. "Let the stage layout follow the
+  slides" still sets the default to Automatic.
+- **"Use on stage" in the stage layout editor** also picks for the live item only (toast: "until the next item"); the
+  default stays Automatic. Settings → Stage screen is the place to change the default.
+- **The editor** opens on, and marks "On stage", the layout really on stage (`stage::auto::for_live`), e.g. Band
+  while a song is live under Automatic.
+- **Deleting a layout:** a deleted stage default now goes back to Automatic, not Classic. The delete question names
+  Automatic when it uses the layout for songs, slide decks or everything else ("Automatic will use its usual layout
+  there"), and the `cleared` count includes those picks.
+- **Kept as it was (reviewed):** a top-bar pick made while nothing is live does show on stage while nothing is live and
+  ends when the first item goes live, as its toast says. The new and changed texts are left for the shared
+  translation step; "Usual · Speaker" kept.
+- **Tests:** `automation::actions` (a macro's stage layout lasts one item; the countdown leaves the default alone),
+  `stage::refs` and `stage::actions` (Automatic named in the delete question, deleted default → Automatic, both
+  picks counted), `stage::auto` (a pick made with nothing live), `ui::dialogs::stage_layouts` (Use on stage keeps the
+  default; the editor opens on Band for a live song).
+- **Not verified by a person:** the editor's "On stage" mark and Use on stage during a real service; a real
+  pre-service countdown handing over to the first song.

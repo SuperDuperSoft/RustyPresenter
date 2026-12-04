@@ -8,6 +8,8 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayoutRef {
     StageDefault,
+    /// Automatic uses it for songs, slide decks or everything else (`auto::AutoLayouts`).
+    Automatic,
     ServiceItem { service: Uuid, item: Uuid, title: String },
     MacroStep { macro_id: Uuid, name: String },
 }
@@ -20,14 +22,16 @@ pub struct ItemUse { pub service: Uuid, pub item: Uuid, pub title: String, pub l
 #[derive(Clone, Debug, PartialEq)]
 pub struct MacroUse { pub macro_id: Uuid, pub name: String, pub layouts: Vec<Uuid> }
 
-/// Where to look for uses (the caller gathers them from the stored data).
+/// Where to look for uses (the caller gathers them from the stored data). `automatic`: the layouts Automatic uses.
 #[derive(Clone, Copy, Debug)]
-pub struct RefSources<'a> { pub stage_default: Uuid, pub items: &'a [ItemUse], pub macros: &'a [MacroUse] }
+pub struct RefSources<'a> { pub stage_default: Uuid, pub automatic: &'a [Uuid], pub items: &'a [ItemUse], pub macros: &'a [MacroUse] }
 
-/// Everything that uses layout `id`: the stage default first, then items in order, then each macro once.
+/// Everything that uses layout `id`: the stage default first, then Automatic (once), then items in order, then each
+/// macro once.
 pub fn layout_refs(src: &RefSources, id: Uuid) -> Vec<LayoutRef> {
     let mut out = vec![];
     if src.stage_default == id { out.push(LayoutRef::StageDefault); }
+    if src.automatic.contains(&id) { out.push(LayoutRef::Automatic); }
     out.extend(src.items.iter().filter(|i| i.layout == Some(id))
         .map(|i| LayoutRef::ServiceItem { service: i.service, item: i.item, title: i.title.clone() }));
     out.extend(src.macros.iter().filter(|m| m.layouts.contains(&id))
@@ -39,12 +43,14 @@ pub fn layout_refs(src: &RefSources, id: Uuid) -> Vec<LayoutRef> {
 pub fn delete_question(name: &str, refs: &[LayoutRef]) -> String {
     let items = refs.iter().filter(|r| matches!(r, LayoutRef::ServiceItem { .. })).count();
     let default = refs.contains(&LayoutRef::StageDefault);
+    let automatic = refs.contains(&LayoutRef::Automatic);
     let macros = refs.iter().filter(|r| matches!(r, LayoutRef::MacroStep { .. })).count();
     let ask = s::delete_layout(name);
-    if items == 0 && !default && macros == 0 { return ask; }
+    if items == 0 && !default && !automatic && macros == 0 { return ask; }
     let mut parts = vec![];
     if items > 0 { parts.push(s::service_items(items)); }
     if default { parts.push(s::the_stage_default()); }
+    if automatic { parts.push(s::automatic()); }
     if macros > 0 { parts.push(s::macros(macros)); }
     let things = match parts.as_slice() {
         [one] => one.clone(),
@@ -53,19 +59,22 @@ pub fn delete_question(name: &str, refs: &[LayoutRef]) -> String {
         _ => parts.join(", "),
     };
     let first = match (items, default) {
-        (0, true) => Some(s::default_uses_classic()),
+        (0, true) => Some(s::default_uses_automatic()),
         (1, false) => Some(s::item_uses_default()),
         (_, false) if items > 1 => Some(s::items_use_default()),
-        (_, true) => Some(s::items_and_default_use_classic()),
+        (_, true) => Some(s::items_and_default_use_automatic()),
         _ => None,
     };
-    let what_happens = match (first, macros) {
-        (Some(f), 0) => f,
-        (Some(f), 1) => s::two_effects(&f, &s::macro_wont_run()),
-        (Some(f), _) => s::two_effects(&f, &s::macros_wont_run()),
-        (None, 1) => s::macro_wont_run_alone(),
-        (None, _) => s::macros_wont_run_alone(),
-    };
+    // "Automatic" is a name, so its sentence reads the same first or after a ";".
+    let mut effects: Vec<String> = first.into_iter().chain(automatic.then(s::automatic_uses_usual)).collect();
+    match (effects.is_empty(), macros) {
+        (_, 0) => {}
+        (false, 1) => effects.push(s::macro_wont_run()),
+        (false, _) => effects.push(s::macros_wont_run()),
+        (true, 1) => effects.push(s::macro_wont_run_alone()),
+        (true, _) => effects.push(s::macros_wont_run_alone()),
+    }
+    let what_happens = effects.into_iter().reduce(|a, b| s::two_effects(&a, &b)).unwrap_or_default();
     s::used_by(&ask, &things, &what_happens)
 }
 
@@ -94,11 +103,11 @@ pub fn plan_replace(church: &[StageLayout], layouts: Vec<StageLayout>, deleted: 
     Ok(out)
 }
 
-/// After layouts are deleted: the stage default goes back to Classic and items that named one use the default.
-/// Returns how many were cleared.
+/// After layouts are deleted: the stage default goes back to Automatic (so songs still get Band and slide decks
+/// their notes) and items that named one use the default. Returns how many were cleared.
 pub fn clear_deleted(default: &mut Uuid, item_layouts: &mut [&mut Option<Uuid>], deleted: &[Uuid]) -> usize {
     let mut n = 0;
-    if deleted.contains(default) { *default = presets::CLASSIC; n += 1; }
+    if deleted.contains(default) { *default = presets::AUTOMATIC; n += 1; }
     for l in item_layouts.iter_mut() {
         if l.is_some_and(|id| deleted.contains(&id)) { **l = None; n += 1; }
     }
@@ -133,7 +142,7 @@ mod tests {
     #[test]
     fn delete_question_matches_spec_example() {
         assert_eq!(delete_question("Band", &refs_for(3, true, 1)),
-            "Delete “Band”? It is used by 3 service items, the stage default and 1 macro. Items and the default will use Classic; the macro won't run until it is edited.");
+            "Delete “Band”? It is used by 3 service items, the stage default and 1 macro. Items and the default will use Automatic; the macro won't run until it is edited.");
     }
 
     #[test]
@@ -144,14 +153,28 @@ mod tests {
         assert_eq!(delete_question("Band", &refs_for(1, false, 0)), "Delete “Band”? It is used by 1 service item. That item will use the stage default.");
         assert_eq!(delete_question("Band", &refs_for(2, false, 0)), "Delete “Band”? It is used by 2 service items. Those items will use the stage default.");
         assert_eq!(delete_question("Band", &refs_for(0, false, 2)), "Delete “Band”? It is used by 2 macros. The macros won't run until they are edited.");
-        assert_eq!(delete_question("Band", &refs_for(0, true, 0)), "Delete “Band”? It is used by the stage default. The default will use Classic.");
+        assert_eq!(delete_question("Band", &refs_for(0, true, 0)), "Delete “Band”? It is used by the stage default. The default will use Automatic.");
+    }
+
+    #[test]
+    fn delete_question_names_automatic() {
+        let auto = |mut refs: Vec<LayoutRef>| { refs.insert(refs.iter().take_while(|r| **r == LayoutRef::StageDefault).count(), LayoutRef::Automatic); refs };
+        assert_eq!(delete_question("Worship team", &auto(vec![])),
+            "Delete “Worship team”? It is used by Automatic. Automatic will use its usual layout there.");
+        assert_eq!(delete_question("Worship team", &auto(refs_for(0, true, 0))),
+            "Delete “Worship team”? It is used by the stage default and Automatic. The default will use Automatic; Automatic will use its usual layout there.");
+        assert_eq!(delete_question("Worship team", &auto(refs_for(0, false, 2))),
+            "Delete “Worship team”? It is used by Automatic and 2 macros. Automatic will use its usual layout there; the macros won't run until they are edited.");
+        let src = RefSources { stage_default: presets::AUTOMATIC, automatic: &[presets::BAND, L1, L1], items: &[], macros: &[] };
+        assert_eq!(layout_refs(&src, L1), vec![LayoutRef::Automatic], "once, though two kinds use it");
+        assert!(layout_refs(&src, L2).is_empty());
     }
 
     #[test]
     fn layout_refs_counts_items_in_every_service_and_macros_once() {
         let items = [item(S1, 1, Some(L1)), item(S1, 2, Some(L2)), item(S2, 3, Some(L1)), item(S1, 4, None), item(S2, 5, Some(L1))];
         let macros = [MacroUse { macro_id: M1, name: "Sermon".into(), layouts: vec![L1, L2, L1] }, MacroUse { macro_id: M1, name: "Other".into(), layouts: vec![L2] }];
-        let src = RefSources { stage_default: presets::CLASSIC, items: &items, macros: &macros };
+        let src = RefSources { stage_default: presets::CLASSIC, automatic: &[], items: &items, macros: &macros };
         let refs = layout_refs(&src, L1);
         let titles: Vec<&str> = refs.iter().filter_map(|r| match r { LayoutRef::ServiceItem { title, .. } => Some(title.as_str()), _ => None }).collect();
         assert_eq!(titles, ["Item 1", "Item 3", "Item 5"]);
@@ -205,9 +228,9 @@ mod tests {
     }
 
     #[test]
-    fn clear_deleted_resets_default_and_items() {
+    fn clear_deleted_resets_default_to_automatic_and_items() {
         let (mut default, mut a, mut b, mut c) = (L1, Some(L1), Some(L2), None);
         assert_eq!(clear_deleted(&mut default, &mut [&mut a, &mut b, &mut c], &[L1]), 2);
-        assert_eq!((default, a, b, c), (presets::CLASSIC, None, Some(L2), None));
+        assert_eq!((default, a, b, c), (presets::AUTOMATIC, None, Some(L2), None));
     }
 }

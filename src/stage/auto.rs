@@ -61,14 +61,17 @@ impl AutoLayouts {
         match kind { LiveKind::Song => self.songs, LiveKind::Deck | LiveKind::Notes => self.decks, LiveKind::Other => self.other }
     }
 
-    /// Picks that name `deleted` layouts go back to the usual ones. True when one did.
-    pub fn clear_deleted(&mut self, deleted: &[Uuid]) -> bool {
+    /// The three layouts: songs, slide decks, everything else.
+    pub fn all(&self) -> [Uuid; 3] { [self.songs, self.decks, self.other] }
+
+    /// Picks that name `deleted` layouts go back to the usual ones. Returns how many did.
+    pub fn clear_deleted(&mut self, deleted: &[Uuid]) -> usize {
         let usual = AutoLayouts::default();
-        let mut changed = false;
+        let mut n = 0;
         for (pick, back) in [(&mut self.songs, usual.songs), (&mut self.decks, usual.decks), (&mut self.other, usual.other)] {
-            if deleted.contains(pick) { *pick = back; changed = true }
+            if deleted.contains(pick) { *pick = back; n += 1 }
         }
-        changed
+        n
     }
 }
 
@@ -219,6 +222,8 @@ mod tests {
         assert_eq!(pick.while_live(Some(a)), Some(BAND));
         assert_eq!(pick.while_live(Some(b)), None);
         assert_eq!(pick.while_live(None), None);
+        // Picked while nothing is live (before the service, a pre-service countdown): it shows until something is.
+        assert_eq!(ForNow { layout: BAND, item: None }.while_live(None), Some(BAND));
         assert_eq!(ForNow { layout: BAND, item: None }.while_live(Some(a)), None);
         // A PowerPoint goes live after Band was picked for a song: the stage shows its notes again.
         let s = auto();
@@ -229,9 +234,9 @@ mod tests {
     fn deleted_picks_go_back_to_the_usual_ones() {
         let ours = Uuid::from_u128(77);
         let mut a = AutoLayouts { songs: ours, decks: ours, other: SPEAKER };
-        assert!(a.clear_deleted(&[ours]));
+        assert_eq!(a.clear_deleted(&[ours]), 2);
         assert_eq!(a, AutoLayouts { songs: BAND, decks: SLIDES_NOTES, other: SPEAKER });
-        assert!(!a.clear_deleted(&[ours]));
+        assert_eq!(a.clear_deleted(&[ours]), 0);
     }
 
     #[test]

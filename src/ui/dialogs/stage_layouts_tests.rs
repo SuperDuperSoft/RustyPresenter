@@ -383,17 +383,19 @@ fn delete_asks_with_what_uses_the_layout() {
     open(&op);
     assert_eq!(g(&op).get_layouts().row_data(6).unwrap().on_stage, true);
     click(&op, "LayoutList::delete-btn");
-    assert_eq!(asked(&op).as_deref(), Some("Delete “Band 2”? It is used by the stage default. The default will use Classic."));
+    assert_eq!(asked(&op).as_deref(), Some("Delete “Band 2”? It is used by the stage default. The default will use Automatic."));
     ask::answer(&op, true, String::new());
     assert_eq!(g(&op).get_layouts().row_count(), 6);
     click(&op, "StageLayoutsDialog::save");
     let d = app.data();
     assert!(d.stage_layouts.is_empty());
-    assert_eq!(d.settings.stage.layout, CLASSIC);
+    assert_eq!(d.settings.stage.layout, crate::stage::presets::AUTOMATIC);
 }
 
+/// December 4, 2026: "Use on stage" shows the layout for the live item only, as the top bar does; the stage default
+/// stays Automatic, so trying a layout can't leave every later song or PowerPoint in it.
 #[test]
-fn use_on_stage_saves_then_sets_the_default() {
+fn use_on_stage_saves_then_shows_it_for_the_live_item_only() {
     let app = test_app();
     let op = opened(&app);
     open(&op);
@@ -401,10 +403,37 @@ fn use_on_stage_saves_then_sets_the_default() {
     click(&op, "LayoutList::use-btn");
     let d = app.data();
     assert_eq!(d.stage_layouts.len(), 1);
-    assert_eq!(d.settings.stage.layout, d.stage_layouts[0].id);
+    let id = d.stage_layouts[0].id;
+    assert_eq!(d.settings.stage.layout, crate::stage::presets::AUTOMATIC, "the default stays Automatic");
     drop(d);
+    assert_eq!(app.stage_for_now().map(|f| f.layout), Some(id));
     assert_eq!(op.dialog(), Some(DialogKind::StageLayouts), "stays open");
     assert!(g(&op).get_layouts().row_data(6).unwrap().on_stage);
+}
+
+/// December 4, 2026: the editor opens on, and marks "On stage", the layout Automatic shows for what is live.
+#[test]
+fn editor_opens_on_what_automatic_shows() {
+    use crate::{live::{Command, Envelope}, model::{ItemKind, ServiceItem, Song}};
+    let app = test_app();
+    let song = Song { id: Uuid::new_v4(), title: "Grace".into(), lyrics: "Verse 1
+Amazing grace".into(), ..Default::default() };
+    let item = ServiceItem { id: Uuid::new_v4(), kind: ItemKind::Song { song_id: song.id, arrangement: None }, background: None, notes: String::new(), theme: None };
+    {
+        let mut d = app.data();
+        d.songs.push(song);
+        d.services[0].items.push(item.clone());
+    }
+    let op = opened(&app);
+    open(&op);
+    let row = |i: usize| g(&op).get_layouts().row_data(i).unwrap();
+    assert!(row(0).selected && row(0).on_stage, "nothing live: Classic");
+    op.close_dialog();
+    let base = app.live_view().version;
+    assert!(app.command(Envelope { id: Uuid::new_v4().to_string(), base: Some(base), cmd: Command::Show { item_id: item.id, slide: 0 } }).ok);
+    open(&op);
+    assert!(row(2).selected && row(2).on_stage, "a song: Band");
+    assert!(!row(0).on_stage);
 }
 
 #[test]

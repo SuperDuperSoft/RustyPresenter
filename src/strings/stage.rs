@@ -86,10 +86,14 @@ pub fn two_effects(items: &str, macros: &str) -> String { tr!("{items_effect}; {
 pub fn service_items(n: usize) -> String { trn!("{n} service item", "{n} service items", n) }
 pub fn the_stage_default() -> String { tr!("the stage default") }
 pub fn macros(n: usize) -> String { trn!("{n} macro", "{n} macros", n) }
-pub fn items_and_default_use_classic() -> String { tr!("Items and the default will use Classic") }
+/// December 4, 2026: a deleted stage default goes back to Automatic (`refs::clear_deleted`).
+pub fn items_and_default_use_automatic() -> String { tr!("Items and the default will use Automatic") }
 pub fn item_uses_default() -> String { tr!("That item will use the stage default") }
 pub fn items_use_default() -> String { tr!("Those items will use the stage default") }
-pub fn default_uses_classic() -> String { tr!("The default will use Classic") }
+pub fn default_uses_automatic() -> String { tr!("The default will use Automatic") }
+/// One of the layouts Automatic uses for songs, slide decks or everything else was deleted
+/// (`auto::AutoLayouts::clear_deleted`). "Automatic" starts the sentence or follows a ";".
+pub fn automatic_uses_usual() -> String { tr!("Automatic will use its usual layout there") }
 /// After an items-and-default sentence, in `two_effects`.
 pub fn macro_wont_run() -> String { tr!("the macro won't run until it is edited") }
 pub fn macros_wont_run() -> String { tr!("the macros won't run until they are edited") }
