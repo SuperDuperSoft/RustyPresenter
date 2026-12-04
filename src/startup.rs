@@ -65,14 +65,15 @@ fn backup_when(created: &str) -> String {
 }
 
 /// There is no `data.json` but there is a backup: asks whether to start from the newest one. Gives the line the
-/// operator window shows, or None when nothing was asked or the answer was No (the app starts empty, the backup kept).
+/// operator window shows, or None when there is no backup. On No (or with nobody to ask) the app starts empty, the
+/// backups are kept, and the line says where they are.
 fn offer_backup_for_missing_data(store: &Store, root: &std::path::Path, ask: &dyn Fn(&str) -> bool) -> Option<String> {
     let newest = store.backups().into_iter().next()?;
     let when = backup_when(&newest.created);
     let question = crate::tr!(
         "No saved songs and services were found in {folder}, but there is a backup made {when}.\n\nStart from that backup? Choose No to start with an empty library; the backup is kept.",
         folder = root.display(), when = when);
-    if !ask(&question) { return None }
+    if !ask(&question) { return Some(crate::tr!("Started with an empty library. Your backups are kept in Settings → Backups.")) }
     // Nothing to set aside: there is no data.json. A restore that fails starts empty and says why.
     Some(match store.restore(&newest.name) {
         Ok(_) => crate::tr!("Started from the backup made {when}.", when = when),
@@ -265,7 +266,12 @@ mod tests {
         let quiet = open(listener(), root.clone(), 0).unwrap();
         assert!(quiet.app.data().songs.is_empty());
         assert_eq!(store.backups().len(), 1, "the backup is kept");
+        assert_eq!(quiet.app.live().notice.as_deref(), Some("Started with an empty library. Your backups are kept in Settings → Backups."));
         drop(quiet);
+        // The empty start was saved: the next start asks nothing.
+        let again = open_asking(listener(), root.clone(), 0, &|_| panic!("asked twice")).unwrap();
+        assert!(again.app.data().songs.is_empty() && again.app.live().notice.is_none());
+        drop(again);
         std::fs::remove_file(store.data_path()).unwrap();
         // On Yes: the backup's songs, and the operator is told.
         let asked = std::cell::RefCell::new(vec![]);
