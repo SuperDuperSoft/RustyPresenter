@@ -207,18 +207,44 @@ impl From<DateTime<Utc>> for Now {
 
 /// A steady time: the computer's clock as it was when first asked, moved on by a counter the clock's corrections
 /// never touch. It is a time like the clock's, so stamps made with it compare as before; it only ever compares
-/// with itself (`Now::steady`). On Windows the counter keeps counting while the computer sleeps, so a countdown
-/// counts through a sleep as before. Elsewhere it would stop while asleep, so there it is the clock, as before.
+/// with itself (`Now::steady`). The counter keeps counting while the computer sleeps, so a countdown counts through
+/// a sleep as before: on Windows Rust's own steady clock does; on Linux and macOS it would stop while asleep, so
+/// there it is the system's counter that does not (`asleep_too`). Should that ever fail, it is the clock, as before.
 pub fn steady_now() -> DateTime<Utc> {
-    #[cfg(windows)]
-    {
-        static START: std::sync::OnceLock<(DateTime<Utc>, std::time::Instant)> = std::sync::OnceLock::new();
-        let (wall, at) = *START.get_or_init(|| (Utc::now(), std::time::Instant::now()));
-        wall + TimeDelta::from_std(at.elapsed()).unwrap_or(TimeDelta::zero())
+    static START: std::sync::OnceLock<Option<(DateTime<Utc>, std::time::Duration)>> = std::sync::OnceLock::new();
+    let now = asleep_too();
+    match (*START.get_or_init(|| now.map(|at| (Utc::now(), at))), now) {
+        (Some((wall, at)), Some(now)) => wall + TimeDelta::from_std(now.saturating_sub(at)).unwrap_or(TimeDelta::zero()),
+        _ => Utc::now(),
     }
-    #[cfg(not(windows))]
-    { Utc::now() }
 }
+
+/// Time since a fixed point, counting while the computer sleeps; None when the system will not say.
+#[cfg(windows)]
+fn asleep_too() -> Option<std::time::Duration> {
+    // Rust's steady clock on Windows (QueryPerformanceCounter) counts through a sleep.
+    static ZERO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    Some(ZERO.get_or_init(std::time::Instant::now).elapsed())
+}
+
+/// Time since a fixed point, counting while the computer sleeps; None when the system will not say.
+#[cfg(unix)]
+fn asleep_too() -> Option<std::time::Duration> {
+    // Linux: CLOCK_BOOTTIME counts a sleep (CLOCK_MONOTONIC does not). macOS: CLOCK_MONOTONIC does (Rust's own
+    // steady clock there, CLOCK_UPTIME_RAW, does not).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let clock = libc::CLOCK_MONOTONIC;
+    // SAFETY: an all-zero timespec is valid, and clock_gettime only writes to it.
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: `ts` is a valid, writable timespec for the call.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 { return None }
+    Some(std::time::Duration::new(u64::try_from(ts.tv_sec).ok()?, u32::try_from(ts.tv_nsec).ok()?))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn asleep_too() -> Option<std::time::Duration> { None }
 
 /// Where a timer is in its run (spec §4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -900,6 +926,9 @@ mod tests {
         assert!((Utc::now() - b).num_seconds().abs() < 5, "starts at the computer's clock");
         let n = Now::read();
         assert!(n.steady >= b && (n.wall - n.steady).num_seconds().abs() < 5);
+        // Windows, macOS and Linux all have a counter that runs through a sleep, so none falls back to the clock.
+        let (c, d) = (asleep_too().expect("a steady counter"), asleep_too().expect("a steady counter"));
+        assert!(d >= c);
     }
 
     // ---- Task A6: "set for now" and firing at zero ----
