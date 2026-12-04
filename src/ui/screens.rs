@@ -453,11 +453,17 @@ impl Screens for NativeScreens {
 
 /// The windows to open at start. With Settings → General → Screens and graphics → "Turn the screens on at start" off, the room and stage
 /// switches are turned off instead (saved, so the top bar shows it), and nothing opens until the operator switches
-/// them on. After a crash (`restored`) what was open always comes back.
+/// them on. After a crash (`restored`) what was open always comes back. On a normal start an audience screen left
+/// in a window ("Audience screen in a window", B48) goes back to the projector it was on first.
 pub fn start_windows(app: &App, restored: bool) -> Vec<crate::model::ScreenWindow> {
     // A test pattern left on is never what a service should start with (N20).
     let testing = app.data().settings.screens.clone().clear_tests();
     if testing && let Err(e) = app.edit_untracked(|d| { d.settings.screens.clear_tests(); Ok(()) }) { eprintln!("Could not turn the test patterns off: {e}") }
+    // Only a projector is put back. A window chosen when the audience screen showed nowhere (or was off) stays: for
+    // a church with no projector, or one that captures that window, it is the normal output, and the saved place is
+    // kept so unticking still puts things back as they were.
+    let windowed = !restored && matches!(app.data().settings.screens.audience_before_window, Some((_, ScreenTarget::Monitor(_), _)));
+    if windowed && let Err(e) = app.edit_untracked(|d| { d.settings.screens.put_back_audience(); Ok(()) }) { eprintln!("Could not put the audience screen back: {e}") }
     let (on, windows) = { let d = app.data(); (d.settings.screens_at_start, d.settings.screens.windows()) };
     if on || restored || windows.is_empty() { return windows }
     let off = app.edit_untracked(|d| {
@@ -754,6 +760,55 @@ mod tests {
         let screens = app.data().settings.screens.clone();
         assert!(!screens.audience.on && !screens.stage.on, "the switches show off, so one click turns them on");
         assert_eq!(screens.audience.screens[0].output().target, ScreenTarget::Window, "where they show is kept");
+    }
+
+    /// B48: quitting while "Audience screen in a window" is on: a normal start puts the projector back; after a
+    /// crash the window comes back as it was, and unticking still puts the projector back.
+    #[test]
+    fn a_start_puts_the_audience_screen_back_on_its_projector() {
+        let app = test_app();
+        let projector = ScreenTarget::Monitor(r"\\.\DISPLAY2".into());
+        let id = app.data().settings.screens.audience.screens[0].id;
+        app.edit(|d| {
+            let s = &mut d.settings.screens;
+            s.assign("stage", projector.clone());
+            s.assign("audience", ScreenTarget::Window);
+            s.audience_before_window = Some((id, projector.clone(), true));
+            Ok(())
+        }).unwrap();
+        let room = |w: &[crate::model::ScreenWindow]| w.iter().find(|w| w.key == "room").map(|w| w.target.clone());
+        assert_eq!(room(&start_windows(&app, true)), Some(ScreenTarget::Window), "after a crash what was open comes back");
+        assert!(app.data().settings.screens.audience_before_window.is_some(), "and the projector is still kept");
+        let windows = start_windows(&app, false);
+        assert_eq!(room(&windows), Some(projector.clone()), "a normal start: back on the projector");
+        let s = app.data().settings.screens.clone();
+        assert_eq!((s.audience.on, s.audience_before_window), (true, None));
+        assert_eq!(s.stage.screens[0].output().target, ScreenTarget::None, "one monitor shows one screen");
+        // The screen it was saved for is gone: nothing changes but the stale place.
+        app.edit(|d| { d.settings.screens.assign("audience", ScreenTarget::Window); d.settings.screens.audience_before_window = Some((uuid::Uuid::from_u128(99), projector.clone(), true)); Ok(()) }).unwrap();
+        assert_eq!(room(&start_windows(&app, false)), Some(ScreenTarget::Window));
+        assert_eq!(app.data().settings.screens.audience_before_window, None);
+    }
+
+    /// B48: a window ticked when the audience screen showed nowhere, or was off, is the church's own output (no
+    /// projector, or a capture of the window): a normal start keeps it, and keeps the saved place for unticking.
+    #[test]
+    fn a_start_keeps_the_audience_window_when_there_was_no_projector() {
+        let app = test_app();
+        let id = app.data().settings.screens.audience.screens[0].id;
+        let room = |w: &[crate::model::ScreenWindow]| w.iter().find(|w| w.key == "room").map(|w| w.target.clone());
+        for saved in [(id, ScreenTarget::None, false), (id, ScreenTarget::None, true)] {
+            app.edit(|d| {
+                let s = &mut d.settings.screens;
+                s.assign("audience", ScreenTarget::Window);
+                s.audience_before_window = Some(saved.clone());
+                Ok(())
+            }).unwrap();
+            assert_eq!(room(&start_windows(&app, false)), Some(ScreenTarget::Window), "{saved:?}");
+            let s = app.data().settings.screens.clone();
+            assert!(s.audience.on, "{saved:?}");
+            assert_eq!(s.audience_before_window, Some(saved.clone()), "unticking still puts it back as it was");
+        }
     }
 
     #[test]

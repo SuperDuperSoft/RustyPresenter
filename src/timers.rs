@@ -189,6 +189,63 @@ impl Clock for FakeClock {
     fn now(&self) -> DateTime<Utc> { *self.0.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 
+/// The time now, read two ways (B80). `wall` is the computer's clock: countdowns to a time of day ("to 10:30") and
+/// the calendar follow it. `steady` moves on with a steady counter, so a clock put right in the middle of a service
+/// (by hand, or by Windows' time sync after the laptop wakes) does not shift countdowns of a length, count-ups,
+/// auto-advance or a message hiding by itself. A plain time is both (tests, and anything that knows only one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now { pub wall: DateTime<Utc>, pub steady: DateTime<Utc> }
+
+impl Now {
+    /// The computer's clock and the steady one, now.
+    pub fn read() -> Now { Now { wall: Utc::now(), steady: steady_now() } }
+}
+
+impl From<DateTime<Utc>> for Now {
+    fn from(t: DateTime<Utc>) -> Now { Now { wall: t, steady: t } }
+}
+
+/// A steady time: the computer's clock as it was when first asked, moved on by a counter the clock's corrections
+/// never touch. It is a time like the clock's, so stamps made with it compare as before; it only ever compares
+/// with itself (`Now::steady`). The counter keeps counting while the computer sleeps, so a countdown counts through
+/// a sleep as before: on Windows Rust's own steady clock does; on Linux and macOS it would stop while asleep, so
+/// there it is the system's counter that does not (`asleep_too`). Should that ever fail, it is the clock, as before.
+pub fn steady_now() -> DateTime<Utc> {
+    static START: std::sync::OnceLock<Option<(DateTime<Utc>, std::time::Duration)>> = std::sync::OnceLock::new();
+    let now = asleep_too();
+    match (*START.get_or_init(|| now.map(|at| (Utc::now(), at))), now) {
+        (Some((wall, at)), Some(now)) => wall + TimeDelta::from_std(now.saturating_sub(at)).unwrap_or(TimeDelta::zero()),
+        _ => Utc::now(),
+    }
+}
+
+/// Time since a fixed point, counting while the computer sleeps; None when the system will not say.
+#[cfg(windows)]
+fn asleep_too() -> Option<std::time::Duration> {
+    // Rust's steady clock on Windows (QueryPerformanceCounter) counts through a sleep.
+    static ZERO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    Some(ZERO.get_or_init(std::time::Instant::now).elapsed())
+}
+
+/// Time since a fixed point, counting while the computer sleeps; None when the system will not say.
+#[cfg(unix)]
+fn asleep_too() -> Option<std::time::Duration> {
+    // Linux: CLOCK_BOOTTIME counts a sleep (CLOCK_MONOTONIC does not). macOS: CLOCK_MONOTONIC does (Rust's own
+    // steady clock there, CLOCK_UPTIME_RAW, does not).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let clock = libc::CLOCK_MONOTONIC;
+    // SAFETY: an all-zero timespec is valid, and clock_gettime only writes to it.
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: `ts` is a valid, writable timespec for the call.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 { return None }
+    Some(std::time::Duration::new(u64::try_from(ts.tv_sec).ok()?, u32::try_from(ts.tv_nsec).ok()?))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn asleep_too() -> Option<std::time::Duration> { None }
+
 /// Where a timer is in its run (spec §4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum TimerState { Stopped, Running, Paused, Finished }
@@ -318,7 +375,7 @@ pub enum SetNow {
 
 /// What starting a timer needs to know.
 pub struct StartCtx<'a, Tz: TimeZone> {
-    pub now: DateTime<Utc>,
+    pub now: Now,
     pub tz: &'a Tz,
     pub starts_at: Option<TimeOfDay>,
     pub clear_epoch: u64,
@@ -329,10 +386,10 @@ impl TimerRun {
     fn fresh<Tz: TimeZone>(def: &TimerDef, ctx: &StartCtx<Tz>) -> Result<RunState, String> {
         use crate::automation::strings;
         match def.kind.known().ok_or_else(|| strings::timer_needs_newer())? {
-            TimerKind::Duration { .. } | TimerKind::CountUp => Ok(RunState::Running { since: ctx.now, carried_ms: 0 }),
+            TimerKind::Duration { .. } | TimerKind::CountUp => Ok(RunState::Running { since: ctx.now.steady, carried_ms: 0 }),
             TimerKind::VideoLeft | TimerKind::AudioLeft => Ok(RunState::Stopped),
             TimerKind::UntilTime { target } => {
-                Ok(RunState::RunningTo { target: until_target(target, ctx.starts_at, ctx.now, ctx.tz)? })
+                Ok(RunState::RunningTo { target: until_target(target, ctx.starts_at, ctx.now.wall, ctx.tz)? })
             }
         }
     }
@@ -347,7 +404,7 @@ impl TimerRun {
         }
         match self.state {
             RunState::Running { .. } | RunState::RunningTo { .. } => {}
-            RunState::Paused { elapsed_ms } => self.state = RunState::Running { since: ctx.now, carried_ms: elapsed_ms },
+            RunState::Paused { elapsed_ms } => self.state = RunState::Running { since: ctx.now.steady, carried_ms: elapsed_ms },
             RunState::Stopped | RunState::Finished => {
                 let state = Self::fresh(def, ctx)?;
                 if self.state == RunState::Finished {
@@ -362,7 +419,7 @@ impl TimerRun {
     }
 
     /// Pauses a running timer. A countdown to a time can't pause; anything else is a no-op.
-    pub fn pause(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+    pub fn pause(&mut self, now: impl Into<Now>) -> Result<(), String> {
         match self.state {
             RunState::Running { .. } => self.state = RunState::Paused { elapsed_ms: self.elapsed_ms(now) },
             RunState::RunningTo { .. } => return Err(crate::automation::strings::cant_pause_to_time().into()),
@@ -398,7 +455,7 @@ impl TimerRun {
                 self.length_for_now = Some(s);
             }
             (Some(TimerKind::UntilTime { .. }), SetNow::At(at), RunState::RunningTo { .. }) => {
-                let target = until_target(&TimeTarget::Fixed { at }, ctx.starts_at, ctx.now, ctx.tz)?;
+                let target = until_target(&TimeTarget::Fixed { at }, ctx.starts_at, ctx.now.wall, ctx.tz)?;
                 self.state = RunState::RunningTo { target };
             }
             _ => return Err(strings::set_now_wrong_kind().into()),
@@ -408,14 +465,15 @@ impl TimerRun {
 
     /// True once per run, when a running countdown reaches zero. `Overrun::Stop` also finishes it;
     /// `Overrun::CountUp` keeps it running past zero. Paused, stopped and count-up timers never fire.
-    pub fn check_zero(&mut self, def: &TimerDef, now: DateTime<Utc>) -> bool {
+    pub fn check_zero(&mut self, def: &TimerDef, now: impl Into<Now>) -> bool {
         if self.zero_fired { return false }
+        let now = now.into();
         let elapsed = i64::try_from(self.elapsed_ms(now)).unwrap_or(i64::MAX);
         let raw = match (&self.state, def.kind.known()) {
             (RunState::Running { .. }, Some(TimerKind::Duration { secs })) => {
                 i64::from(self.length_for_now.unwrap_or(*secs)) * 1000 - elapsed
             }
-            (RunState::RunningTo { target }, Some(TimerKind::UntilTime { .. })) => (*target - now).num_milliseconds(),
+            (RunState::RunningTo { target }, Some(TimerKind::UntilTime { .. })) => (*target - now.wall).num_milliseconds(),
             _ => return false,
         };
         if raw > 0 { return false }
@@ -424,11 +482,11 @@ impl TimerRun {
         true
     }
 
-    /// Time counted so far. A clock that went backwards counts as no time (Review Focus 1).
-    pub fn elapsed_ms(&self, now: DateTime<Utc>) -> u64 {
+    /// Time counted so far, on the steady clock. A clock that went backwards counts as no time (Review Focus 1).
+    pub fn elapsed_ms(&self, now: impl Into<Now>) -> u64 {
         match self.state {
             RunState::Running { since, carried_ms } => {
-                carried_ms.saturating_add(u64::try_from((now - since).num_milliseconds()).unwrap_or(0))
+                carried_ms.saturating_add(u64::try_from((now.into().steady - since).num_milliseconds()).unwrap_or(0))
             }
             RunState::Paused { elapsed_ms } => elapsed_ms,
             _ => 0,
@@ -436,14 +494,15 @@ impl TimerRun {
     }
 
     /// The readout at `now`, quantised to whole seconds. `None` for a kind from a newer version.
-    pub fn snapshot<Tz: TimeZone>(&self, def: &TimerDef, now: DateTime<Utc>, tz: &Tz, starts_at: Option<TimeOfDay>)
+    pub fn snapshot<Tz: TimeZone>(&self, def: &TimerDef, now: impl Into<Now>, tz: &Tz, starts_at: Option<TimeOfDay>)
         -> Option<TimerSnapshot> {
         self.snapshot_with(def, now, tz, starts_at, &MediaLeft::default())
     }
 
     /// `snapshot`, with what the video and audio timers read (N3).
-    pub fn snapshot_with<Tz: TimeZone>(&self, def: &TimerDef, now: DateTime<Utc>, tz: &Tz, starts_at: Option<TimeOfDay>, media: &MediaLeft)
+    pub fn snapshot_with<Tz: TimeZone>(&self, def: &TimerDef, now: impl Into<Now>, tz: &Tz, starts_at: Option<TimeOfDay>, media: &MediaLeft)
         -> Option<TimerSnapshot> {
+        let now = now.into();
         let kind = def.kind.known()?;
         if kind.follows_media() {
             let clock = if *kind == TimerKind::VideoLeft { media.video } else { media.audio };
@@ -459,9 +518,9 @@ impl TimerRun {
             (RunState::Finished, _) => 0,
             (_, TimerKind::Duration { secs }) => i64::from(self.length_for_now.unwrap_or(*secs)) * 1000 - elapsed,
             (_, TimerKind::CountUp) => elapsed,
-            (RunState::RunningTo { target }, TimerKind::UntilTime { .. }) => (*target - now).num_milliseconds(),
-            (RunState::Stopped, TimerKind::UntilTime { target }) => until_target(target, starts_at, now, tz)
-                .map_or(0, |t| (t - now).num_milliseconds()),
+            (RunState::RunningTo { target }, TimerKind::UntilTime { .. }) => (*target - now.wall).num_milliseconds(),
+            (RunState::Stopped, TimerKind::UntilTime { target }) => until_target(target, starts_at, now.wall, tz)
+                .map_or(0, |t| (t - now.wall).num_milliseconds()),
             (_, TimerKind::UntilTime { .. }) | (_, TimerKind::VideoLeft | TimerKind::AudioLeft) => 0,
         };
         let raw = if def.overrun == Overrun::Stop { raw.max(0) } else { raw };
@@ -671,7 +730,7 @@ mod tests {
         TimerDef { kind: Lenient::Known(TimerKind::Duration { secs }), overrun, ..TimerDef::default() }
     }
 
-    fn ctx(now: chrono::DateTime<Utc>) -> StartCtx<'static, Utc> { StartCtx { now, tz: &Utc, starts_at: None, clear_epoch: 0 } }
+    fn ctx(now: chrono::DateTime<Utc>) -> StartCtx<'static, Utc> { StartCtx { now: now.into(), tz: &Utc, starts_at: None, clear_epoch: 0 } }
 
     fn until(target: TimeTarget, overrun: Overrun) -> TimerDef {
         TimerDef { kind: Lenient::Known(TimerKind::UntilTime { target }), overrun, ..TimerDef::default() }
@@ -739,7 +798,7 @@ mod tests {
         let chi = test_zone::Chicago2026;
         let now = utc(2026, 6, 7, 15, 45);
         let mut r = TimerRun::default();
-        r.start(&until(fixed(11, 0), Overrun::Stop), &StartCtx { now, tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
+        r.start(&until(fixed(11, 0), Overrun::Stop), &StartCtx { now: now.into(), tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
         assert_eq!(r.state, RunState::RunningTo { target: utc(2026, 6, 7, 16, 0) });
     }
 
@@ -749,7 +808,7 @@ mod tests {
         let now = utc(2026, 6, 7, 15, 45);
         let def = until(TimeTarget::ServiceStart, Overrun::Stop);
         let mut r = TimerRun::default();
-        r.start(&def, &StartCtx { now, tz: &chi, starts_at: Some(TimeOfDay::new(11, 0)), clear_epoch: 0 }).unwrap();
+        r.start(&def, &StartCtx { now: now.into(), tz: &chi, starts_at: Some(TimeOfDay::new(11, 0)), clear_epoch: 0 }).unwrap();
         let s = r.snapshot(&def, now, &chi, Some(TimeOfDay::new(11, 30))).unwrap();
         assert_eq!(text(s.value_ms), "15:00");
     }
@@ -759,7 +818,7 @@ mod tests {
         let chi = test_zone::Chicago2026;
         let def = until(fixed(11, 0), Overrun::CountUp);
         let mut r = TimerRun::default();
-        r.start(&def, &StartCtx { now: utc(2026, 6, 7, 15, 45), tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
+        r.start(&def, &StartCtx { now: utc(2026, 6, 7, 15, 45).into(), tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
         let s = r.snapshot(&def, utc(2026, 6, 7, 17, 5), &chi, None).unwrap();
         assert_eq!(text(s.value_ms), "+1:05:00");
         assert!(s.overrun);
@@ -770,7 +829,7 @@ mod tests {
         let chi = test_zone::Chicago2026;
         let now = utc(2026, 6, 7, 15, 45);
         let mut r = TimerRun::default();
-        r.start(&until(fixed(11, 0), Overrun::Stop), &StartCtx { now, tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
+        r.start(&until(fixed(11, 0), Overrun::Stop), &StartCtx { now: now.into(), tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
         let before = r.clone();
         assert_eq!(r.pause(now + TimeDelta::minutes(1)), Err(crate::automation::strings::cant_pause_to_time().into()));
         assert_eq!(r, before);
@@ -812,10 +871,10 @@ mod tests {
         let now = utc(2026, 6, 7, 15, 45);
         let def = until(TimeTarget::ServiceStart, Overrun::Stop);
         let mut r = TimerRun::default();
-        r.start(&def, &StartCtx { now, tz: &chi, starts_at: Some(TimeOfDay::new(11, 0)), clear_epoch: 3 }).unwrap();
+        r.start(&def, &StartCtx { now: now.into(), tz: &chi, starts_at: Some(TimeOfDay::new(11, 0)), clear_epoch: 3 }).unwrap();
         assert_eq!(r.state, RunState::RunningTo { target: utc(2026, 6, 7, 16, 0) });
         assert_eq!(r.run, 0);
-        let res = r.restart(&def, &StartCtx { now, tz: &chi, starts_at: None, clear_epoch: 9 });
+        let res = r.restart(&def, &StartCtx { now: now.into(), tz: &chi, starts_at: None, clear_epoch: 9 });
         assert_eq!(res, Err(crate::automation::strings::no_start_time().into()));
         assert_eq!(r.state, RunState::RunningTo { target: utc(2026, 6, 7, 16, 0) });
         assert_eq!(r.run, 0);
@@ -829,6 +888,47 @@ mod tests {
         r.start(&def, &ctx(at(10_000))).unwrap();
         assert_eq!(r.elapsed_ms(at(0)), 0);
         assert_eq!(r.snapshot(&def, at(0), &Utc, None).unwrap().value_ms, 60_000);
+    }
+
+    /// B80: the computer's clock put right by ten minutes mid-countdown: a countdown of a length and a count-up keep
+    /// counting on the steady clock; a countdown to a time of day follows the computer's clock.
+    #[test]
+    fn a_clock_put_right_shifts_only_countdowns_to_a_time() {
+        let step = TimeDelta::minutes(10);
+        let moved = |ms: i64| Now { wall: at(ms) + step, steady: at(ms) };
+        let def = dur(60, Overrun::Stop);
+        let mut r = TimerRun::default();
+        r.start(&def, &ctx(at(0))).unwrap();
+        assert_eq!(r.snapshot(&def, moved(5_000), &Utc, None).unwrap().value_ms, 55_000);
+        assert!(!r.check_zero(&def, moved(5_000)), "not at zero ten minutes early");
+        r.pause(moved(10_000)).unwrap();
+        assert_eq!(r.elapsed_ms(moved(99_000)), 10_000);
+        r.start(&def, &ctx(at(20_000))).unwrap();
+        assert!(r.check_zero(&def, Now { wall: at(70_000) - step, steady: at(70_000) }), "a clock set back does not hold it at full length");
+        let mut up = TimerRun::default();
+        up.start(&count_up(), &ctx(at(0))).unwrap();
+        assert_eq!(up.snapshot(&count_up(), moved(3_000), &Utc, None).unwrap().value_ms, 3_000);
+        // A countdown to 11:00 at 10:45 by the computer's clock: put right to 10:55, five minutes are left.
+        let chi = test_zone::Chicago2026;
+        let now = utc(2026, 6, 7, 15, 45);
+        let def = until(fixed(11, 0), Overrun::Stop);
+        let mut r = TimerRun::default();
+        r.start(&def, &StartCtx { now: now.into(), tz: &chi, starts_at: None, clear_epoch: 0 }).unwrap();
+        let later = Now { wall: now + step, steady: now };
+        assert_eq!(r.snapshot(&def, later, &chi, None).unwrap().value_ms, 5 * 60_000);
+    }
+
+    #[test]
+    fn the_steady_clock_moves_on_like_the_computers() {
+        let a = steady_now();
+        let b = steady_now();
+        assert!(b >= a);
+        assert!((Utc::now() - b).num_seconds().abs() < 5, "starts at the computer's clock");
+        let n = Now::read();
+        assert!(n.steady >= b && (n.wall - n.steady).num_seconds().abs() < 5);
+        // Windows, macOS and Linux all have a counter that runs through a sleep, so none falls back to the clock.
+        let (c, d) = (asleep_too().expect("a steady counter"), asleep_too().expect("a steady counter"));
+        assert!(d >= c);
     }
 
     // ---- Task A6: "set for now" and firing at zero ----
@@ -867,7 +967,7 @@ mod tests {
     fn set_now_moves_until_time_target_only_while_running() {
         let chi = test_zone::Chicago2026;
         let now = utc(2026, 6, 7, 15, 45); // 10:45 CDT
-        let c = StartCtx { now, tz: &chi, starts_at: None, clear_epoch: 0 };
+        let c = StartCtx { now: now.into(), tz: &chi, starts_at: None, clear_epoch: 0 };
         let def = until(fixed(11, 0), Overrun::Stop);
         let saved = def.clone();
         let mut r = TimerRun::default();

@@ -4,7 +4,7 @@ use crate::automation::advance::AutoState;
 use crate::automation::messages::MessageTemplate;
 use crate::automation::preservice::PreRun;
 use crate::automation::{calendar::CalendarState, music::{MusicReadout, MusicRun, MusicWant}, music_out::Want};
-use crate::timers::{AtZero, AutoReadout, Builtin, MediaLeft, PRE_SERVICE_TIMER_ID, RunState, TimeOfDay, TimerDef, TimerKind, TimerRun, TimersView};
+use crate::timers::{AtZero, AutoReadout, Builtin, MediaLeft, Now, PRE_SERVICE_TIMER_ID, RunState, TimeOfDay, TimerDef, TimerKind, TimerRun, TimersView};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -58,21 +58,23 @@ impl AutomationRuntime {
     pub fn run_mut(&mut self, id: Uuid) -> &mut TimerRun { self.timers.entry(id).or_default() }
 
     /// Every timer's readout in Timers-tab order; timers of an unknown kind are left out.
-    pub fn view<Tz: TimeZone>(&self, defs: &[TimerDef], now: DateTime<Utc>, tz: &Tz, starts_at: Option<TimeOfDay>, auto: Option<AutoReadout>) -> TimersView {
+    pub fn view<Tz: TimeZone>(&self, defs: &[TimerDef], now: impl Into<Now>, tz: &Tz, starts_at: Option<TimeOfDay>, auto: Option<AutoReadout>) -> TimersView {
         self.view_with(defs, now, tz, starts_at, auto, &MediaLeft::default(), None)
     }
 
     /// `view`, with what the video and audio timers read and the walk-in music's readout (N3, N13).
     #[allow(clippy::too_many_arguments)]
-    pub fn view_with<Tz: TimeZone>(&self, defs: &[TimerDef], now: DateTime<Utc>, tz: &Tz, starts_at: Option<TimeOfDay>, auto: Option<AutoReadout>,
+    pub fn view_with<Tz: TimeZone>(&self, defs: &[TimerDef], now: impl Into<Now>, tz: &Tz, starts_at: Option<TimeOfDay>, auto: Option<AutoReadout>,
         media: &MediaLeft, music: Option<MusicReadout>) -> TimersView {
+        let now = now.into();
         let stopped = TimerRun::default();
         let timers = defs.iter().filter_map(|d| self.timers.get(&d.id).unwrap_or(&stopped).snapshot_with(d, now, tz, starts_at, media)).collect();
         TimersView { timers, auto, music }
     }
 
     /// Countdowns that reached zero since the last look, once per run.
-    pub fn zero_crossings(&mut self, defs: &[TimerDef], now: DateTime<Utc>) -> Vec<Due> {
+    pub fn zero_crossings(&mut self, defs: &[TimerDef], now: impl Into<Now>) -> Vec<Due> {
+        let now = now.into();
         let mut out = vec![];
         for d in defs {
             let Some(run) = self.timers.get_mut(&d.id) else { continue };
@@ -86,7 +88,8 @@ impl AutomationRuntime {
         out
     }
 
-    /// A message went up: it is the one Show message opens on next, and it may hide by itself.
+    /// A message went up: it is the one Show message opens on next, and it may hide by itself. `now` is steady
+    /// (`Now::steady`), as is `due_hides`'s.
     pub fn message_shown(&mut self, template: Uuid, shown: Uuid, hide_after_secs: Option<u32>, now: DateTime<Utc>) {
         self.last_message = Some(template);
         if let Some(s) = hide_after_secs { self.hide_at.insert(shown, now + TimeDelta::seconds(s.into())); }
@@ -166,7 +169,7 @@ mod tests {
     fn def(id: u128, kind: TimerKind, at_zero: AtZero) -> TimerDef {
         TimerDef { id: Uuid::from_u128(id), name: format!("T{id}"), kind: Lenient::Known(kind), at_zero: Lenient::Known(at_zero), overrun: Overrun::Stop, ..TimerDef::default() }
     }
-    fn ctx(now: DateTime<Utc>) -> StartCtx<'static, Utc> { StartCtx { now, tz: &Utc, starts_at: None, clear_epoch: 0 } }
+    fn ctx(now: DateTime<Utc>) -> StartCtx<'static, Utc> { StartCtx { now: now.into(), tz: &Utc, starts_at: None, clear_epoch: 0 } }
 
     #[test]
     fn view_in_definition_order_without_unknown_kinds_or_deleted_runs() {

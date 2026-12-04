@@ -26,12 +26,22 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     // New data names its first service in the computer's language, so that language is set before it is made.
     if !store.data_path().exists() { let _ = crate::i18n::set_language(&crate::i18n::resolve("")); }
     // No data.json but a backup (the file was deleted or lost in a copy): offer it before starting empty.
-    let mut from_backup = if store.data_path().exists() { None } else { offer_backup_for_missing_data(&store, &root, ask) };
-    let loaded = match store.load_checked() {
+    // Stream addresses sealed on another computer (S32) are counted as they are read, so the operator is told.
+    use crate::stream::secret::reading;
+    let (mut from_backup, offered) = reading(|| if store.data_path().exists() { None } else { offer_backup_for_missing_data(&store, &root, ask) });
+    let (loaded, read) = reading(|| store.load_checked());
+    let mut lost = offered.lost + read.lost;
+    let loaded = match loaded {
         Ok(loaded) => loaded,
         // Only a file that is there but cannot be understood offers a backup; a disk or permission problem is said
         // as it is, so a backup never replaces data that could be read once the problem is fixed.
-        Err(crate::store::LoadError::Unreadable(problem)) => { let (loaded, said) = start_from_backup(&store, &problem, ask)?; from_backup = Some(said); loaded }
+        Err(crate::store::LoadError::Unreadable(problem)) => {
+            let (started, read) = reading(|| start_from_backup(&store, &problem, ask));
+            lost += read.lost;
+            let (loaded, said) = started?;
+            from_backup = Some(said);
+            loaded
+        }
         Err(crate::store::LoadError::Other(problem)) => return Err(problem),
     };
     let crate::store::Loaded { mut data, read_only } = loaded;
@@ -53,6 +63,11 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     if removed > 0 { app.live().notice = Some(crate::scripture::strings::passages_removed(removed)); }
     if let Some(e) = unsaved { app.live().notice = Some(crate::tr!("Could not save: {reason}", reason = e)); }
     if let Some(said) = from_backup { app.live().notice = Some(said); }
+    if lost > 0 {
+        let note = crate::stream::secret::lost_note();
+        let mut live = app.live();
+        live.notice = Some(match live.notice.take() { Some(n) => format!("{n} {note}"), None => note });
+    }
     Ok(Started { app, listener, root })
 }
 
@@ -65,14 +80,15 @@ fn backup_when(created: &str) -> String {
 }
 
 /// There is no `data.json` but there is a backup: asks whether to start from the newest one. Gives the line the
-/// operator window shows, or None when nothing was asked or the answer was No (the app starts empty, the backup kept).
+/// operator window shows, or None when there is no backup. On No (or with nobody to ask) the app starts empty, the
+/// backups are kept, and the line says where they are.
 fn offer_backup_for_missing_data(store: &Store, root: &std::path::Path, ask: &dyn Fn(&str) -> bool) -> Option<String> {
     let newest = store.backups().into_iter().next()?;
     let when = backup_when(&newest.created);
     let question = crate::tr!(
         "No saved songs and services were found in {folder}, but there is a backup made {when}.\n\nStart from that backup? Choose No to start with an empty library; the backup is kept.",
         folder = root.display(), when = when);
-    if !ask(&question) { return None }
+    if !ask(&question) { return Some(crate::tr!("Started with an empty library. Your backups are kept in Settings → Backups.")) }
     // Nothing to set aside: there is no data.json. A restore that fails starts empty and says why.
     Some(match store.restore(&newest.name) {
         Ok(_) => crate::tr!("Started from the backup made {when}.", when = when),
@@ -265,7 +281,12 @@ mod tests {
         let quiet = open(listener(), root.clone(), 0).unwrap();
         assert!(quiet.app.data().songs.is_empty());
         assert_eq!(store.backups().len(), 1, "the backup is kept");
+        assert_eq!(quiet.app.live().notice.as_deref(), Some("Started with an empty library. Your backups are kept in Settings → Backups."));
         drop(quiet);
+        // The empty start was saved: the next start asks nothing.
+        let again = open_asking(listener(), root.clone(), 0, &|_| panic!("asked twice")).unwrap();
+        assert!(again.app.data().songs.is_empty() && again.app.live().notice.is_none());
+        drop(again);
         std::fs::remove_file(store.data_path()).unwrap();
         // On Yes: the backup's songs, and the operator is told.
         let asked = std::cell::RefCell::new(vec![]);
@@ -273,6 +294,31 @@ mod tests {
         assert!(asked.borrow()[0].starts_with("No saved songs and services were found"), "{:?}", asked.borrow());
         assert_eq!(started.app.data().songs[0].title, "Amazing Grace");
         assert!(started.app.live().notice.as_deref().is_some_and(|n| n.starts_with("Started from the backup made")));
+    }
+
+    /// S32: a backup holding a livestream address sealed on another computer is only listed when the operator
+    /// starts empty, so nothing says an address was lost; starting from it does say so.
+    #[test]
+    fn only_data_in_use_says_a_stream_address_was_lost() {
+        let root = test_dir();
+        let store = Store::open(root.clone()).unwrap();
+        let mut data = Data::default();
+        data.settings.record.stream.push(crate::stream::Destination { id: uuid::Uuid::new_v4(), service: crate::stream::Service::Custom, url: "srt://ingest.example.org:9000?streamid=abc".into(), ..Default::default() });
+        store.save(&data).unwrap();
+        let name = store.backup(&data).unwrap();
+        let backed = root.join("backups").join(&name).join("data.json");
+        let text = std::fs::read_to_string(&backed).unwrap();
+        let mine = if crate::stream::secret::can_seal() { crate::stream::secret::seal(&data.settings.record.stream[0].url) } else { data.settings.record.stream[0].url.clone() };
+        std::fs::write(&backed, text.replace(&mine, &format!("{}00ff00ff", crate::stream::secret::SEALED))).unwrap();
+        std::fs::remove_file(store.data_path()).unwrap();
+        let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
+        let empty = open_asking(listener(), root.clone(), 0, &|_| false).unwrap();
+        assert_eq!(empty.app.live().notice.as_deref(), Some("Started with an empty library. Your backups are kept in Settings → Backups."));
+        drop(empty);
+        std::fs::remove_file(store.data_path()).unwrap();
+        let restored = open_asking(listener(), root.clone(), 0, &|_| true).unwrap();
+        let notice = restored.app.live().notice.clone().unwrap_or_default();
+        assert!(notice.starts_with("Started from the backup made") && notice.ends_with(&crate::stream::secret::lost_note()), "{notice}");
     }
 
     const XX: &str = "msgid \"\"\nmsgstr \"\"\n\"Language: xx\\n\"\n\nmsgid \"Sunday Service\"\nmsgstr \"Culto dominical\"\n";

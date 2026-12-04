@@ -406,7 +406,7 @@ impl App {
             live.keep_drawing = data.settings.keep_drawings;
             crate::live::drawing::actions::sync_fade(&mut live, &data.settings);
         }
-        app.publish_timers(chrono::Utc::now(), true);
+        app.publish_timers(crate::timers::Now::read(), true);
         app.refresh_bible_credits();
         app.online_text_from_cache();
         app

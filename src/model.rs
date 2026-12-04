@@ -500,8 +500,10 @@ pub struct ScreenSetup {
     pub audience: ScreenGroup,
     pub stage: ScreenGroup,
     /// While the audience screen is shown in a window on this computer (`screens/room_window`): the first audience
-    /// screen's id, where it went before and whether the group was on, so unticking puts it back. Saved, so closing
-    /// and reopening the operator window in between still puts it back; never restored on its own at start-up.
+    /// screen's id, where it went before and whether the group was on, so unticking puts it back. Saved, so quitting
+    /// in between still puts it back: when it was on a projector a normal start puts it back by itself
+    /// (`put_back_audience`), so a service never starts with the audience screen in a window on the operator's
+    /// display. A window chosen when it showed nowhere is left as it is (that window is then the output).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience_before_window: Option<(Uuid, ScreenTarget, bool)>,
 }
@@ -600,6 +602,22 @@ impl ScreenSetup {
             ScreenTarget::Monitor(m) => Some(m.as_str()),
             _ => None,
         }).collect())
+    }
+
+    /// Ends "Audience screen in a window": the first audience screen goes back to where it showed before, switched on
+    /// or off as it was. Its monitor is taken back from any screen that took it meanwhile. False (and nothing changes
+    /// but the saved place, which is let go) when nothing was saved or that screen is gone.
+    pub fn put_back_audience(&mut self) -> bool {
+        let Some((id, target, was_on)) = self.audience_before_window.take() else { return false };
+        if target == ScreenTarget::Window || !self.find(id).is_some_and(|(g, _)| g == "audience") { return false }
+        if let ScreenTarget::Monitor(_) = &target {
+            for x in self.audience.screens.iter_mut().chain(self.stage.screens.iter_mut()).filter(|x| x.id != id) {
+                if x.output().target == target { x.output_mut().target = ScreenTarget::None }
+            }
+        }
+        if let Some(x) = self.find_mut(id) { x.output_mut().target = target }
+        self.audience.on = was_on;
+        true
     }
 
     /// Points the group's first screen at `target` and turns the group on.
