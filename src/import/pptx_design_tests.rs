@@ -287,6 +287,16 @@ fn a_slides_after_time_turns_it_by_itself() {
     assert_eq!(shown, [None, Some(5000), Some(2500)]);
 }
 
+#[test]
+fn after_times_are_left_out_when_use_timings_is_off() {
+    let timed = format!(r#"<?xml version="1.0"?><p:sld {NS}><p:cSld><p:spTree/></p:cSld><p:transition advTm="2500"><p:fade/></p:transition></p:sld>"#);
+    let (name, xml) = crate::import::transitions::tests::pres_props(r#" useTimings="0""#);
+    let file = pptx_with(&[(timed, vec![])], &[0], (12_192_000, 6_858_000), vec![(name, xml.into_bytes())]);
+    let (c, _) = run(file);
+    assert_eq!(c.slides[0].advance_ms, None, "PowerPoint's show waits for clicks");
+    assert_eq!(c.slides[0].transition.kind, TransitionKind::Fade, "the transition stays");
+}
+
 /// One effect as PowerPoint writes it, inside its click group.
 fn effect(ctn_id: u32, spid: u32, node: &str, class: &str, preset: u32, sub: u32, delay: u32, behaviour: &str) -> String {
     let outer_delay = if node == "clickEffect" { "indefinite" } else { "0" };

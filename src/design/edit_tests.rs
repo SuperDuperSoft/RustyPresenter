@@ -222,6 +222,25 @@ fn a_slides_auto_advance_is_set_copied_and_undone() {
 }
 
 #[test]
+fn seconds_that_are_not_a_number_yet_do_not_merge_the_next_change_into_an_earlier_one() {
+    let mut e = Editor::new(vec![Design::default()]);
+    e.set_notes("Pray");
+    e.typing(Field::Advance);
+    assert_eq!(e.last_field(), Some(Field::Advance), "the typed text is left as it is");
+    e.set_advance(Some(500));
+    e.set_advance(Some(1500));
+    e.undo();
+    assert_eq!((e.slides[0].advance_ms, e.slides[0].notes.as_str()), (None, "Pray"), "the time is its own undo step");
+    e.undo();
+    assert_eq!(e.slides[0].notes, "");
+    // A change that changes nothing does not swallow the next one either.
+    e.set_advance(None);
+    e.set_advance(Some(2000));
+    e.undo();
+    assert_eq!(e.slides[0].advance_ms, None);
+}
+
+#[test]
 fn duplicate_and_delete_the_chosen() {
     let mut e = Editor::new(vec![]);
     let a = shape_at(&mut e, r(10.0, 10.0, 10.0, 10.0));

@@ -641,7 +641,7 @@ fn connect(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>) {
     // Seconds that are not a number yet change nothing (the slide keeps its time until they are).
     on!(on_advance_edited, |e, t: SharedString| match super::item_edit::advance_ms(&t) {
         Ok(ms) => e.ed.set_advance(ms),
-        Err(()) => { let ms = e.ed.slide().advance_ms; e.ed.set_advance(ms) }
+        Err(()) => e.ed.typing(Field::Advance),
     });
     on!(on_notes_edited, |e, t: SharedString| e.ed.set_notes(&t));
     on!(on_title_edited, |e, t: SharedString| e.title = t.to_string());

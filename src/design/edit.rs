@@ -42,6 +42,9 @@ pub struct Editor {
     drag: Option<Drag>,
     pub guides: Vec<Guide>,
     last: Option<Field>,
+    /// An undo step was kept since `last` became what it is: a field whose first keystrokes changed nothing (not a
+    /// number yet) still gets its own step when it does change something.
+    stepped: bool,
     /// The line being drawn with the pen, and the slides before it.
     pen: Option<(Uuid, Vec<Design>)>,
     /// The words marked in the Words field: the text box they are in, and their bytes of its text. While they
@@ -54,7 +57,7 @@ impl Editor {
     pub fn new(slides: Vec<Design>) -> Editor {
         let stored = slides.clone();
         let slides = if slides.is_empty() { vec![Design::default()] } else { slides };
-        Editor { stored, slides, at: 0, sel: vec![], undo: UndoStack::new(100), drag: None, guides: vec![], last: None, pen: None, words: None }
+        Editor { stored, slides, at: 0, sel: vec![], undo: UndoStack::new(100), drag: None, guides: vec![], last: None, stepped: false, pen: None, words: None }
     }
 
     pub fn changed(&self) -> bool { self.slides != self.stored && !(self.stored.is_empty() && self.slides == [Design::default()]) }
@@ -62,6 +65,9 @@ impl Editor {
     pub fn can_undo(&self) -> bool { self.undo.can_undo() }
     /// The setting changed last (a field being typed in is not overwritten while it doesn't read yet).
     pub fn last_field(&self) -> Option<Field> { self.last }
+    /// `field` is being typed in but doesn't read yet: nothing changes, its text is left as typed (`last_field`), and
+    /// its first real change is still an undo step of its own.
+    pub fn typing(&mut self, field: Field) { if self.last != Some(field) { self.last = Some(field); self.stepped = false } }
     pub fn can_redo(&self) -> bool { self.undo.can_redo() }
 
     pub fn slide(&self) -> &Design { &self.slides[self.at.min(self.slides.len() - 1)] }
@@ -85,16 +91,21 @@ impl Editor {
         let before = (self.slides.clone(), self.at);
         let sel = self.sel.clone();
         for o in self.slide_mut().objects.iter_mut().filter(|o| sel.contains(&o.id)) { f(o) }
-        if self.slides != before.0 && self.last != Some(field) { self.undo.push(before) }
-        self.last = Some(field);
+        self.keep(Some(field), before);
     }
 
     /// Like `edit_chosen` for the slide itself.
     fn edit_slide(&mut self, field: Option<Field>, f: impl FnOnce(&mut Design)) {
         let before = (self.slides.clone(), self.at);
         f(self.slide_mut());
-        if self.slides != before.0 && (field.is_none() || self.last != field) { self.undo.push(before) }
-        self.last = field;
+        self.keep(field, before);
+    }
+
+    /// Keeps `before` as an undo step when the slides changed: once for a run of changes to one `field`, every
+    /// time for `None`.
+    fn keep(&mut self, field: Option<Field>, before: (Vec<Design>, usize)) {
+        if self.last != field { self.last = field; self.stepped = false }
+        if self.slides != before.0 && (field.is_none() || !self.stepped) { self.undo.push(before); self.stepped = true }
     }
 
     pub fn undo(&mut self) { if let Some(b) = self.undo.undo((self.slides.clone(), self.at)) { self.restore(b) } }

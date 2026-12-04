@@ -288,7 +288,9 @@ impl Design {
         if self.anims.iter().any(|a| a.para.is_some()) { return self.split_paras().at_step(step) }
         let st = self.states_after(usize::from(step.min(self.steps())));
         let objects = self.objects.iter().zip(&st).filter(|(_, s)| s.shown).map(|(o, s)| anim::posed(o, s)).collect();
-        Design { objects, anims: vec![], ..self.clone() }
+        // Only what the room draws: the notes and the time go on the `Slide` itself (`slides::design_slides`), so
+        // changing them while the item is live is a notes-only change, not a different slide on screen.
+        Design { objects, anims: vec![], notes: String::new(), advance_ms: None, ..self.clone() }
     }
 
     /// The slide's words, top to bottom, for the stage screen and the phone.
@@ -461,6 +463,36 @@ mod slide_tests {
         let plain = Design { advance_ms: Some(2500), ..Default::default() };
         let slides = crate::slides::design_slides(&[built, plain, Design::default()]);
         assert_eq!(slides.iter().map(|s| s.advance_ms).collect::<Vec<_>>(), [None, Some(5000), Some(2500), None]);
+    }
+
+    #[test]
+    fn a_short_time_waits_for_the_last_steps_animations() {
+        let t = |s: &str, build| Obj { build, ..Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0)) };
+        let mut d = Design { objects: vec![t("title", 0), t("point", 1)], advance_ms: Some(1000), ..Default::default() };
+        d.upgrade_builds();
+        d.anims[0].dur_ms = 4000;
+        let slides = crate::slides::design_slides(std::slice::from_ref(&d));
+        assert_eq!(slides[1].advance_ms, Some(4000), "the point is still coming in after 1 s");
+        d.advance_ms = Some(6000);
+        assert_eq!(crate::slides::design_slides(&[d])[1].advance_ms, Some(6000), "a longer time is kept");
+        // A slide's first step comes in after its transition.
+        let mut first = Design { objects: vec![t("title", 0)], advance_ms: Some(500), transition: Transition { kind: TransitionKind::Fade, ms: 800, ..Default::default() }, ..Default::default() };
+        first.anims.push(Anim { dur_ms: 1000, ..Anim::new(first.objects[0].id, AnimKind::Entrance, Effect::Fly, Start::WithPrevious) });
+        assert_eq!(first.steps(), 0);
+        assert_eq!(crate::slides::design_slides(&[first])[0].advance_ms, Some(1800));
+    }
+
+    #[test]
+    fn changing_a_live_slides_time_or_notes_keeps_it_on_screen() {
+        let t = |s: &str| Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0));
+        let d = Design { objects: vec![t("Welcome")], notes: "Smile".into(), advance_ms: Some(5000), ..Default::default() };
+        let old = crate::slides::design_slides(&[d.clone(), Design::default()]);
+        let shown = |s: &crate::model::Slide| match &s.content { SlideContent::Design { design, .. } => design.clone(), _ => unreachable!() };
+        assert_eq!((shown(&old[0]).advance_ms, shown(&old[0]).notes.as_str()), (None, ""), "they go on the slide, not in what the room draws");
+        let new = crate::slides::design_slides(&[Design { notes: "Wave".into(), advance_ms: Some(8000), ..d }, Design::default()]);
+        assert_eq!((new[0].advance_ms, new[0].notes.as_str()), (Some(8000), "Wave"));
+        let decided = crate::sections::decide(&old, 0, &new, true, |i| crate::sections::map_position(&old, i, &new));
+        assert_eq!(decided, crate::sections::Decision::NotesOnly, "taken in quietly, with the new time");
     }
 
     #[test]

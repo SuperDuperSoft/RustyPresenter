@@ -67,6 +67,7 @@ pub fn convert<R: Read + Seek>(r: R, put: Put) -> Option<Converted> {
     let geo = Geo { s, ox: (W - cx * s) / 2.0, oy: (H - cy * s) / 2.0, cx, cy };
     let mut out = Converted::default();
     let mut shared = Shared::default();
+    let timed = super::transitions::pptx_uses_timings(&mut p);
     for (part, xml) in notes::pptx_slides(&mut p)? {
         // An editable slide set holds MAX_SLIDES: count the rest for the job's note, but store nothing of theirs.
         if out.slides.len() >= MAX_SLIDES { out.left_out += 1; continue }
@@ -74,6 +75,7 @@ pub fn convert<R: Read + Seek>(r: R, put: Put) -> Option<Converted> {
         let mut io = Io { p: &mut p, put: &mut *put, shared: &mut shared };
         let (mut d, lost) = slide(&mut io, &geo, &part, &xml, &pres_xml).unwrap_or_default();
         d.notes = notes::slide_notes(&mut p, &part);
+        if !timed { d.advance_ms = None }
         out.lost += lost;
         out.slides.push(d);
     }

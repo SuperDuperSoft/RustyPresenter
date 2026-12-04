@@ -48,8 +48,17 @@ pub fn pptx<R: Read + Seek>(r: R) -> Option<Vec<Option<Transition>>> {
 
 pub fn pptx_advance<R: Read + Seek>(r: R) -> Option<Vec<Option<u32>>> {
     let mut p = Package::open(r)?;
+    let timed = pptx_uses_timings(&mut p);
     let slides = super::notes::pptx_slides(&mut p)?;
-    Some(slides.into_iter().map(|(_, xml)| xml.and_then(|x| Document::parse(&x).ok().and_then(|d| slide_advance(&d)))).collect())
+    Some(slides.into_iter().map(|(_, xml)| xml.filter(|_| timed).and_then(|x| Document::parse(&x).ok().and_then(|d| slide_advance(&d)))).collect())
+}
+
+/// PowerPoint's "Use Timings" (`showPr useTimings` in `presProps.xml`, on unless it says "0"): when it is off the
+/// show waits for clicks, so the slides' "After" times are left out.
+pub(super) fn pptx_uses_timings<R: Read + Seek>(p: &mut Package<R>) -> bool {
+    let Some(xml) = p.part("ppt/presProps.xml") else { return true };
+    let Ok(doc) = Document::parse(&xml) else { return true };
+    doc.descendants().find(|n| is(n, "showPr")).and_then(|n| attr(&n, "useTimings")).is_none_or(|v| !matches!(v.trim(), "0" | "false"))
 }
 
 /// The `<p:transition>` to use: the one in `mc:Choice` (newer PowerPoint), else `mc:Fallback`, else a plain one.

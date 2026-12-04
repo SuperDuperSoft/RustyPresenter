@@ -2079,3 +2079,22 @@ slides (PowerPoint, LibreOffice and Keynote as designed slides), which dropped t
   `ui::dialogs::design_editor::…a_slides_auto_advance_is_typed_shown_and_saved`.
 - **Not verified by a person:** a real timed .pptx imported as editable slides and run live; the new field's look in
   the slide editor. The new field reuses texts already translated.
+
+### December 3, 2026 — Auto-advance review fixes (branch `pptx-advance`)
+
+- **A live slide's time or notes can change quietly:** what the room draws (`Design::at_step`) no longer carries the
+  slide's notes or time; they sit only on the slide itself, as they do for picture decks. Changing only those while
+  the item is live is taken in quietly with the new time, not a "slide lost" banner that sent Update screen back to
+  slide 1.
+- **Undo while typing the seconds:** seconds that are not a number yet (".") no longer make the next real change share
+  an Undo step with the change before it. The editor now keeps a step the first time a field really changes.
+- **PowerPoint's "Use Timings" off:** when a deck's `presProps.xml` says `useTimings="0"`, its "After" times are left
+  out (picture and editable imports); the transitions stay.
+- **Animations first:** a slide's time is never shorter than its last step's animations (and, on a slide's first step,
+  the transition they come in after), so the slide does not turn while things are still coming in.
+- **Left as it is:** "Use on every slide" still copies the time with the transition, as Item edit's "Use for all
+  slides" does; Undo brings the old times back.
+- **Tests:** `design::slide_tests::…a_short_time_waits_for_the_last_steps_animations`,
+  `…changing_a_live_slides_time_or_notes_keeps_it_on_screen`, `design::edit::…seconds_that_are_not_a_number_yet…`,
+  `import::transitions::…after_times_are_left_out_when_use_timings_is_off`, and the same in `import::pptx_design`.
+- **Not verified by a person:** a real deck with "Use Timings" off, and a live edit of a slide's time on a real screen.

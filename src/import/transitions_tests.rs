@@ -24,7 +24,10 @@ fn slide(shown: bool, transition: &str) -> String {
 }
 
 /// A .pptx with one slide per entry: (shown, transition markup).
-fn pptx_of(slides: &[(bool, &str)]) -> Vec<u8> {
+fn pptx_of(slides: &[(bool, &str)]) -> Vec<u8> { pptx_with(slides, vec![]) }
+
+/// `pptx_of` with more parts.
+fn pptx_with(slides: &[(bool, &str)], more: Vec<(String, String)>) -> Vec<u8> {
     let rels: String = (0..slides.len()).map(|i| format!(r#"<Relationship Id="rId{i}" Type="{SLIDE}" Target="slides/slide{i}.xml"/>"#)).collect();
     let list: String = (0..slides.len()).map(|i| format!(r#"<p:sldId id="{}" r:id="rId{i}"/>"#, 256 + i)).collect();
     let types = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>"#);
@@ -36,6 +39,7 @@ fn pptx_of(slides: &[(bool, &str)]) -> Vec<u8> {
     for (i, (shown, t)) in slides.iter().enumerate() {
         all.push((format!("ppt/slides/slide{i}.xml"), slide(*shown, t)));
     }
+    all.extend(more);
     zip_of(&all)
 }
 
@@ -150,6 +154,22 @@ fn powerpoint_after_times_are_read_per_shown_slide() {
     assert_eq!(one(""), None);
     let alt = r#"<mc:AlternateContent><mc:Choice Requires="p14"><p:transition p14:dur="1250" advTm="3000"><p:push dir="d"/></p:transition></mc:Choice><mc:Fallback><p:transition advTm="2000"><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>"#;
     assert_eq!(one(alt), Some(3000));
+}
+
+/// PowerPoint's `presProps.xml` with "Use Timings" as given.
+pub(crate) fn pres_props(use_timings: &str) -> (String, String) {
+    ("ppt/presProps.xml".into(), format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentationPr xmlns:p="{P}"><p:showPr showNarration="1"{use_timings}/></p:presentationPr>"#))
+}
+
+#[test]
+fn after_times_are_left_out_when_use_timings_is_off() {
+    let slides = [(true, r#"<p:transition advTm="5000"><p:fade/></p:transition>"#), (true, "")];
+    let read = |more| pptx_advance(Cursor::new(pptx_with(&slides, more)));
+    assert_eq!(read(vec![pres_props(r#" useTimings="0""#)]), Some(vec![None, None]), "the show waits for clicks");
+    assert_eq!(read(vec![pres_props(r#" useTimings="1""#)]), Some(vec![Some(5000), None]));
+    assert_eq!(read(vec![pres_props("")]), Some(vec![Some(5000), None]), "on unless it says off");
+    assert_eq!(read(vec![]), Some(vec![Some(5000), None]), "no presProps.xml");
+    assert_eq!(pptx(Cursor::new(pptx_with(&slides, vec![pres_props(r#" useTimings="0""#)]))).unwrap()[0].map(|t| t.kind), Some(TransitionKind::Fade), "the transitions stay");
 }
 
 #[test]
