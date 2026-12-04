@@ -2088,3 +2088,31 @@ Four findings the 2026-11-30 review left open.
   and `store::stream_secrets_are_sealed_in_the_saved_data`.
 - **Not verified by a person:** a real quit and restart with a projector; a real Windows time correction during a
   countdown; a data folder really copied to a second computer or another Windows user.
+
+### December 3, 2026 — Review leftovers, second look (branch `review-leftovers`)
+
+A reviewer checked the four fixes above; four of their five points were real.
+- **B48:** a normal start put the audience screen back wherever it was before "Audience screen in a window" was
+  ticked, even nowhere or switched off, so a church using that window as its only output (no projector, or a
+  capture of it) lost it on every start. Now a start puts it back only when it was on a projector
+  (`ui::screens::start_windows`); otherwise the window stays and the saved place is kept for unticking.
+- **S32, an address sealed on another computer is no longer wiped:** it still loads empty and the operator is
+  told, but saving writes the sealed copy back as it was while the address is still empty here, so a portable copy
+  or a synced data folder used on two computers keeps the other computer's address (`stream::secret::loading`,
+  kept by data folder and by destination id, "captions", and inside each saved livestream setup apart). Typing an
+  address here replaces it. This works on Mac and Linux too (they keep a Windows-sealed address as it was).
+- **S32, the "could not be read" note only for data in use:** listing backups (start-up's backup question,
+  pruning) no longer counts their sealed addresses (`stream::secret::ignoring` in `Store::backups`). Starting from a
+  backup still says so.
+- **B80 on Mac and Linux:** `timers::steady_now` now counts on the system's counter that runs through a sleep
+  (Linux `CLOCK_BOOTTIME`, macOS `CLOCK_MONOTONIC`, through the `libc` crate already used there), as Windows
+  already did. Type-checked for Linux and macOS here; not run on either.
+- **Not done here:** the translations of the new start-up and livestream lines; the step that does all branches'
+  translations at once adds them.
+- **Tests:** `ui::screens::a_start_keeps_the_audience_window_when_there_was_no_projector` (and the B48 start tests),
+  `stream::secret::tests::a_value_sealed_elsewhere_is_written_back_until_one_is_typed`,
+  `store::stream_secrets_are_sealed_in_the_saved_data` (now also saves again and lists backups),
+  `store::a_setups_address_sealed_elsewhere_is_kept_apart`, `store::a_captions_address_sealed_elsewhere_is_kept`,
+  `startup::only_data_in_use_says_a_stream_address_was_lost`, `timers::the_steady_clock_moves_on_like_the_computers`.
+- **Not verified by a person:** a data folder really used from two computers or two Windows users; a clock
+  correction during a countdown on a real Mac or Linux computer.
