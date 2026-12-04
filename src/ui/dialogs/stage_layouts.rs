@@ -28,8 +28,8 @@ struct Drag { id: Uuid, handle: Option<Handle>, start: (f32, f32), orig: PctRect
 pub struct Editor {
     stored: Vec<StageLayout>,
     pub draft: Vec<StageLayout>,
-    /// The stage default when the dialog opened (or was last changed from it).
-    pub default: Uuid,
+    /// The layout on stage when the dialog opened (`stage::auto::for_live`), or the one "Use on stage" put there.
+    pub on_stage: Uuid,
     /// The chosen layout (built-in or the church's).
     pub layout: Uuid,
     /// The chosen box.
@@ -41,9 +41,9 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(stored: Vec<StageLayout>, default: Uuid) -> Self {
-        let layout = if presets::find_layout(&stored, default).is_some() { default } else { presets::CLASSIC };
-        Editor { draft: stored.clone(), stored, default, layout, sel: None, undo: UndoStack::new(50), drag: None, guides: vec![], last: None }
+    pub fn new(stored: Vec<StageLayout>, on_stage: Uuid) -> Self {
+        let layout = if presets::find_layout(&stored, on_stage).is_some() { on_stage } else { presets::CLASSIC };
+        Editor { draft: stored.clone(), stored, on_stage, layout, sel: None, undo: UndoStack::new(50), drag: None, guides: vec![], last: None }
     }
 
     /// Every layout in list order: the built-ins, then the church's.
@@ -133,13 +133,13 @@ impl Editor {
 
     pub fn rename(&mut self, name: &str) { let name = name.trim().to_string(); self.edit(|l, _| l.name = name) }
 
-    /// Remove the chosen church layout; the stage default (or Classic) is chosen next.
+    /// Remove the chosen church layout; the one on stage (or Classic) is chosen next.
     pub fn delete(&mut self) {
         if self.locked() { return }
         self.undo.push(self.draft.clone());
         let id = self.layout;
         self.draft.retain(|l| l.id != id);
-        self.layout = if presets::find_layout(&self.draft, self.default).is_some() { self.default } else { presets::CLASSIC };
+        self.layout = if presets::find_layout(&self.draft, self.on_stage).is_some() { self.on_stage } else { presets::CLASSIC };
         (self.sel, self.last) = (None, None);
     }
 
@@ -368,7 +368,7 @@ pub fn box_rows(ed: &Editor) -> Vec<StageBoxVm> {
 /// Puts the editor into the dialog's global.
 fn show(g: &StageLayoutsDlg, ed: &Editor) {
     let rows: Vec<StageLayoutRow> = ed.all().iter().map(|l| StageLayoutRow {
-        name: l.name.as_str().into(), builtin: presets::is_builtin(l.id), on_stage: l.id == ed.default && !ed.changed_layout(l.id), selected: l.id == ed.layout,
+        name: l.name.as_str().into(), builtin: presets::is_builtin(l.id), on_stage: l.id == ed.on_stage && !ed.changed_layout(l.id), selected: l.id == ed.layout,
     }).collect();
     g.set_layouts(ModelRc::new(VecModel::from(rows)));
     g.set_boxes(ModelRc::new(VecModel::from(box_rows(ed))));
@@ -418,11 +418,13 @@ impl Editor {
     }
 }
 
-/// Opens the editor on the stage default (Classic when it names no layout).
+/// Opens the editor on the layout on stage now: what Automatic picked for the live item, the top bar's pick, or the
+/// stage default (`stage::auto::for_live`).
 pub fn open(op: &Rc<Operator>) {
     let Some(snap) = op.state.borrow().snap.clone() else { return };
     op.open_dialog(DialogKind::StageLayouts);
-    let ed = Rc::new(RefCell::new(Editor::new(snap.data.stage_layouts.clone(), snap.data.settings.stage.layout)));
+    let on_stage = { let app = op.app(); crate::stage::auto::for_live(&app, &app.live_view()).layout.id };
+    let ed = Rc::new(RefCell::new(Editor::new(snap.data.stage_layouts.clone(), on_stage)));
     let g = op.ui.global::<StageLayoutsDlg>();
     let names: Vec<SharedString> = s::kind_names().iter().map(|n| n.as_str().into()).collect();
     let help: Vec<SharedString> = s::kind_help().iter().map(|n| n.as_str().into()).collect();
@@ -556,27 +558,17 @@ fn save(op: &Rc<Operator>, ed: &Rc<RefCell<Editor>>, close: bool, then: impl FnO
     });
 }
 
-/// "Use on stage": saves first when anything changed, then makes the chosen layout the stage default.
+/// "Use on stage": saves first when anything changed, then shows the chosen layout on stage for the live item only,
+/// as the top bar's picker does (`stage/layout/now`). The stage default (Automatic) is not changed, so trying a
+/// layout here can't leave every later song or PowerPoint in it; Settings → Stage changes the default.
 fn use_layout(op: &Rc<Operator>, ed: &Rc<RefCell<Editor>>) {
     let (id, name) = { let e = ed.borrow(); (e.layout, e.current().name.clone()) };
     let ed2 = ed.clone();
     let set = move |op: &Rc<Operator>| {
         let (me, ed) = (Rc::downgrade(op), ed2.clone());
-        set_default(op, id, &name, move |_| if let Some(op) = me.upgrade() { with(&op, &ed, |e| e.default = id) });
+        set_for_now(op, Some((id, name)), move |_| if let Some(op) = me.upgrade() { with(&op, &ed, |e| e.on_stage = id) });
     };
     if ed.borrow().changed() { save(op, ed, false, set) } else { set(op) }
-}
-
-/// Sends `stage/layout/default` and says which layout the stage shows.
-fn set_default(op: &Rc<Operator>, id: Uuid, name: &str, done: impl FnOnce(&Rc<Operator>) + 'static) {
-    let (me, name) = (Rc::downgrade(op), name.to_string());
-    op.ops().call::<serde_json::Value>("stage/layout/default", serde_json::json!({ "id": id }), move |r| {
-        let Some(op) = me.upgrade() else { return };
-        match r {
-            Ok(_) => { op.toast(s::now_on_stage(&name), false); done(&op) }
-            Err(e) => op.toast(e, true),
-        }
-    });
 }
 
 /// Cancel: asks first only when something changed.
@@ -588,47 +580,91 @@ fn cancel(op: &Rc<Operator>, ed: &Rc<RefCell<Editor>>) {
     });
 }
 
-/// The top bar's picker: every layout's name, the one on stage, and what the rows do. Connected once per window.
+/// The top bar's picker: the stage default first ("Automatic · Band"), then every layout, which a click shows for
+/// the live item only (`stage/layout/now`), and what the rows do. Connected once per window.
 pub(crate) fn wire(op: &Rc<Operator>) {
     let g = op.ui.global::<StageLayoutsDlg>();
     let me = Rc::downgrade(op);
     g.on_fill_picker(move || if let Some(op) = me.upgrade() {
-        let Some(snap) = op.state.borrow().snap.clone() else { return };
-        let (names, current) = picker(&snap.data.stage_layouts, snap.data.settings.stage.layout);
+        let app = op.app();
+        let on = crate::stage::auto::for_live(&app, &app.live_view());
+        let (names, current) = picker(&app.data().stage_layouts, &on);
         let g = op.ui.global::<StageLayoutsDlg>();
         g.set_picker_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
         g.set_picker_current(current as i32);
     });
     let me = Rc::downgrade(op);
     g.on_pick(move |i| if let Some(op) = me.upgrade() {
-        let Some(snap) = op.state.borrow().snap.clone() else { return };
-        let Some(l) = presets::all_layouts(&snap.data.stage_layouts).nth(i.max(0) as usize) else { return };
-        set_default(&op, l.id, &l.name, |_| {});
+        let i = i.max(0) as usize;
+        let chosen = if i == 0 { None } else {
+            let Some(l) = presets::all_layouts(&op.app().data().stage_layouts).nth(i - 1).map(|l| (l.id, l.name.clone())) else { return };
+            Some(l)
+        };
+        set_for_now(&op, chosen, |_| {});
     });
     let me = Rc::downgrade(op);
     g.on_edit_layouts(move || if let Some(op) = me.upgrade() { open(&op) });
 }
 
-/// Every layout's name, and the index of the one on stage (Classic when the default names no layout).
-pub fn picker(church: &[StageLayout], default: Uuid) -> (Vec<String>, usize) {
+/// Sends `stage/layout/now`: `chosen` (id, name) for the live item, or `None` for the stage default, and says what
+/// the stage shows.
+fn set_for_now(op: &Rc<Operator>, chosen: Option<(Uuid, String)>, done: impl FnOnce(&Rc<Operator>) + 'static) {
+    let me = Rc::downgrade(op);
+    let id = chosen.as_ref().map(|c| c.0);
+    op.ops().call::<serde_json::Value>("stage/layout/now", serde_json::json!({ "id": id }), move |r| {
+        let Some(op) = me.upgrade() else { return };
+        match r {
+            Ok(_) => {
+                let text = match &chosen {
+                    Some((_, name)) => s::on_stage_for_item(name),
+                    None => { let app = op.app(); s::now_on_stage(&crate::stage::auto::for_live(&app, &app.live_view()).label) }
+                };
+                op.toast(text, false);
+                done(&op)
+            }
+            Err(e) => op.toast(e, true),
+        }
+    });
+}
+
+/// The top bar's rows: what the stage shows without a pick ("Automatic · Band"), then every layout's name; and the
+/// row ticked (the pick for the live item, else the first).
+pub fn picker(church: &[StageLayout], on: &crate::stage::auto::OnStage) -> (Vec<String>, usize) {
     let all: Vec<&StageLayout> = presets::all_layouts(church).collect();
-    let current = all.iter().position(|l| l.id == default).unwrap_or(0);
-    (all.iter().map(|l| l.name.clone()).collect(), current)
+    let current = on.picked.and_then(|id| all.iter().position(|l| l.id == id)).map_or(0, |i| i + 1);
+    (std::iter::once(on.usual.clone()).chain(all.iter().map(|l| l.name.clone())).collect(), current)
 }
 
-/// Settings → General → Screens and graphics: the stage layout choice, filled from the stored data.
-pub(crate) fn fill_settings(g: &SettingsDlg, church: &[StageLayout], default: Uuid) {
-    let (names, current) = picker(church, default);
-    let ids: Vec<SharedString> = presets::all_layouts(church).map(|l| l.id.to_string().into()).collect();
-    g.set_stage_layout_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+/// Settings → Stage: the stage layout choice (Automatic first, then every layout) and the three layouts Automatic
+/// uses, filled from the stored data. A default that names no layout shows as Automatic.
+pub(crate) fn fill_settings(g: &SettingsDlg, church: &[StageLayout], stage: &crate::stage::StageSettings) {
+    let all: Vec<&StageLayout> = presets::all_layouts(church).collect();
+    let at = |id: Uuid| all.iter().position(|l| l.id == id);
+    let names: Vec<SharedString> = all.iter().map(|l| l.name.as_str().into()).collect();
+    let ids: Vec<SharedString> = std::iter::once(presets::AUTOMATIC).chain(all.iter().map(|l| l.id)).map(|id| id.to_string().into()).collect();
+    g.set_stage_layout_names(ModelRc::new(VecModel::from(std::iter::once(s::automatic().into()).chain(names.iter().cloned()).collect::<Vec<_>>())));
     g.set_stage_layout_ids(ModelRc::new(VecModel::from(ids)));
-    g.set_stage_layout(current as i32);
+    g.set_stage_layout(at(stage.layout).map_or(0, |i| i as i32 + 1));
+    // A pick that names no layout shows the usual one for it.
+    let usual = crate::stage::auto::AutoLayouts::default();
+    let pick = |id: Uuid, or: Uuid| at(id).or_else(|| at(or)).unwrap_or(0) as i32;
+    g.set_stage_auto_names(ModelRc::new(VecModel::from(names)));
+    g.set_stage_auto_songs(pick(stage.auto.songs, usual.songs));
+    g.set_stage_auto_decks(pick(stage.auto.decks, usual.decks));
+    g.set_stage_auto_other(pick(stage.auto.other, usual.other));
 }
 
-/// The stage layout chosen in Settings → General → Screens and graphics.
+/// The stage layout and Automatic's three layouts chosen in Settings → Stage.
 pub(crate) fn read_settings(g: &SettingsDlg, s: &mut crate::model::Settings) {
     use slint::Model;
-    if let Some(id) = g.get_stage_layout_ids().row_data(g.get_stage_layout().max(0) as usize).and_then(|id| id.parse().ok()) { s.stage.layout = id }
+    let ids = g.get_stage_layout_ids();
+    let id = |row: i32| ids.row_data(row.max(0) as usize).and_then(|id| id.parse::<Uuid>().ok());
+    if let Some(id) = id(g.get_stage_layout()) { s.stage.layout = id }
+    // The three lists have no Automatic row.
+    let auto = &mut s.stage.auto;
+    for (pick, row) in [(&mut auto.songs, g.get_stage_auto_songs()), (&mut auto.decks, g.get_stage_auto_decks()), (&mut auto.other, g.get_stage_auto_other())] {
+        if let Some(id) = id(row + 1) { *pick = id }
+    }
 }
 
 #[cfg(test)]

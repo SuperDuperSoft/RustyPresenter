@@ -10,6 +10,9 @@ pub const SPEAKER: Uuid = Uuid::from_u128(0x5ea6e_0003_0000_0000_0000_0000_0000)
 pub const LYRICS_ONLY: Uuid = Uuid::from_u128(0x5ea6e_0004_0000_0000_0000_0000_0000);
 pub const CLOCK_COUNTDOWN: Uuid = Uuid::from_u128(0x5ea6e_0005_0000_0000_0000_0000_0000);
 pub const SLIDES_NOTES: Uuid = Uuid::from_u128(0x5ea6e_0006_0000_0000_0000_0000_0000);
+/// Not a layout: "Automatic", the stage default that picks a layout for what is live (`super::auto`).
+/// Never in `builtins()`, so `find_layout` never finds it.
+pub const AUTOMATIC: Uuid = Uuid::from_u128(0x5ea6e_00a0_0000_0000_0000_0000_0000);
 
 /// Today's colours, shared by the presets.
 const GREY: &str = "#9aa3b5";

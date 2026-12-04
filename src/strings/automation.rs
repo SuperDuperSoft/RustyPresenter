@@ -126,8 +126,6 @@ pub fn used_at_zero(name: &str, n: usize) -> String {
     trn!("“{name}” runs when {n} timer reaches zero. Delete it anyway? Those timers will do nothing at zero.",
         "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero.", n, name = name)
 }
-/// *(plan copy)* Stage layouts that follow the slides come with the stage layout editor (FEAT-3).
-pub fn stage_auto_not_yet() -> String { tr!("The stage layout can't follow the slides yet.") }
 /// *(plan copy)* FEAT-7 screen views.
 pub fn screen_views_not_yet() -> String { tr!("Screen views aren't available yet.") }
 pub fn confirm_run(name: &str) -> String { tr!("Run “{name}”?", name = name) }

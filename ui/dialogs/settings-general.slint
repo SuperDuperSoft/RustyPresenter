@@ -356,10 +356,39 @@ export component StagePage inherits VerticalLayout {
     stage-layout-row := SetRow {
         key: "stage-layout";
         label: @tr("Stage layout");
-        help: @tr("What the stage screen shows. Window → Stage layouts… makes your own.");
+        help: @tr("What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own.");
         stage-layout := Select {
             options: SettingsDlg.stage-layout-names;
             index <=> SettingsDlg.stage-layout;
+        }
+        // Automatic: the layout for each kind of item.
+        if SettingsDlg.stage-layout == 0: stage-auto := VerticalLayout {
+            spacing: 6px;
+            Hint { text: @tr("Automatic picks the layout for what is live:"); }
+            HorizontalLayout {
+                spacing: 8px;
+                Hint { text: @tr("For songs"); width: 190px; vertical-alignment: center; }
+                stage-auto-songs := Select {
+                    options: SettingsDlg.stage-auto-names;
+                    index <=> SettingsDlg.stage-auto-songs;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Hint { text: @tr("For slide decks and notes"); width: 190px; vertical-alignment: center; }
+                stage-auto-decks := Select {
+                    options: SettingsDlg.stage-auto-names;
+                    index <=> SettingsDlg.stage-auto-decks;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Hint { text: @tr("For everything else"); width: 190px; vertical-alignment: center; }
+                stage-auto-other := Select {
+                    options: SettingsDlg.stage-auto-names;
+                    index <=> SettingsDlg.stage-auto-other;
+                }
+            }
         }
         HorizontalLayout {
             alignment: start;

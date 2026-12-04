@@ -86,10 +86,14 @@ pub fn two_effects(items: &str, macros: &str) -> String { tr!("{items_effect}; {
 pub fn service_items(n: usize) -> String { trn!("{n} service item", "{n} service items", n) }
 pub fn the_stage_default() -> String { tr!("the stage default") }
 pub fn macros(n: usize) -> String { trn!("{n} macro", "{n} macros", n) }
-pub fn items_and_default_use_classic() -> String { tr!("Items and the default will use Classic") }
+/// December 4, 2026: a deleted stage default goes back to Automatic (`refs::clear_deleted`).
+pub fn items_and_default_use_automatic() -> String { tr!("Items and the default will use Automatic") }
 pub fn item_uses_default() -> String { tr!("That item will use the stage default") }
 pub fn items_use_default() -> String { tr!("Those items will use the stage default") }
-pub fn default_uses_classic() -> String { tr!("The default will use Classic") }
+pub fn default_uses_automatic() -> String { tr!("The default will use Automatic") }
+/// One of the layouts Automatic uses for songs, slide decks or everything else was deleted
+/// (`auto::AutoLayouts::clear_deleted`). "Automatic" starts the sentence or follows a ";".
+pub fn automatic_uses_usual() -> String { tr!("Automatic will use its usual layout there") }
 /// After an items-and-default sentence, in `two_effects`.
 pub fn macro_wont_run() -> String { tr!("the macro won't run until it is edited") }
 pub fn macros_wont_run() -> String { tr!("the macros won't run until they are edited") }
@@ -109,6 +113,15 @@ pub fn delete() -> String { tr!("Delete") }
 pub fn saved() -> String { tr!("Stage layouts saved.") }
 /// After a layout is picked for the stage.
 pub fn now_on_stage(name: &str) -> String { tr!("The stage shows “{name}”.", name = name) }
+
+/// December 3, 2026: Automatic, the stage default that follows what is live (`stage::auto`).
+pub fn automatic() -> String { tr!("Automatic") }
+/// What Automatic chose: "Automatic · Band".
+pub fn automatic_shows(layout: &str) -> String { tr!("Automatic · {layout}", layout = layout) }
+/// The top bar's Layout menu: its first row when the stage default is a layout, not Automatic.
+pub fn usual_layout(layout: &str) -> String { tr!("Usual · {layout}", layout = layout) }
+/// After a layout is picked from the top bar for the live item.
+pub fn on_stage_for_item(name: &str) -> String { tr!("The stage shows “{name}” until the next item.", name = name) }
 /// A new Text box's words.
 pub fn your_words() -> String { tr!("Your words here") }
 
