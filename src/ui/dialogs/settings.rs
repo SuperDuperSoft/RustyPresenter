@@ -98,7 +98,7 @@ fn open_at(op: &Rc<Operator>, tab: Option<SettingsTab>) {
     crate::ui::operator::slides::apply_section_colors(&w.global::<crate::ui::Theme>());
     fill_form(&g, &edit.settings.borrow());
     g.set_palette(ModelRc::new(VecModel::from(background::palette())));
-    super::stage_layouts::fill_settings(&g, &snap.data.stage_layouts, snap.settings.stage.layout);
+    super::stage_layouts::fill_settings(&g, &snap.data.stage_layouts, &snap.settings.stage);
     about::show_licences(op, false);
     fill_nav(&g);
     g.set_find_text("".into());

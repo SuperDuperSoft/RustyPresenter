@@ -256,10 +256,13 @@ fn hide_chords_and_shapes_are_box_settings() {
 }
 
 #[test]
-fn picker_lists_every_layout_with_the_one_on_stage() {
+fn picker_lists_the_default_then_every_layout_with_the_pick_ticked() {
     let o = ours("Ours");
-    assert_eq!(picker(&[o.clone()], o.id), (vec!["Classic".into(), "Words only".into(), "Band".into(), "Speaker".into(), "Clock and countdown".into(), "Slides and notes".into(), "Ours".into()], 6));
-    assert_eq!(picker(&[], Uuid::new_v4()).1, 0);
+    let on = |picked| crate::stage::auto::OnStage { layout: o.clone(), label: String::new(), picked, usual: "Automatic · Band".into() };
+    assert_eq!(picker(&[o.clone()], &on(Some(o.id))), (vec!["Automatic · Band".into(), "Classic".into(), "Words only".into(), "Band".into(), "Speaker".into(),
+        "Clock and countdown".into(), "Slides and notes".into(), "Ours".into()], 7));
+    assert_eq!(picker(&[o.clone()], &on(None)).1, 0, "no pick: the default");
+    assert_eq!(picker(&[], &on(Some(Uuid::new_v4()))).1, 0);
 }
 
 // ---- in the operator window ----
@@ -405,34 +408,66 @@ fn use_on_stage_saves_then_sets_the_default() {
 }
 
 #[test]
-fn top_bar_picker_sets_the_stage_layout() {
+fn top_bar_picker_picks_a_layout_for_this_item_only() {
     let app = test_app();
     app.data().settings.screens.stage.on = true;
     let op = opened(&app);
     g(&op).invoke_fill_picker();
-    assert_eq!(g(&op).get_picker_names().row_count(), 6);
+    let names: Vec<String> = g(&op).get_picker_names().iter().map(|n| n.to_string()).collect();
+    assert_eq!(names.len(), 7, "Automatic, then the six built-ins");
+    assert_eq!(names[0], "Automatic · Classic", "nothing live: Classic");
+    assert_eq!(names[4], "Speaker");
     assert_eq!(g(&op).get_picker_current(), 0);
-    g(&op).invoke_pick(3);
-    assert_eq!(app.data().settings.stage.layout, SPEAKER);
-    refresh(&op);
+    g(&op).invoke_pick(4);
+    assert_eq!(app.stage_for_now().map(|f| f.layout), Some(SPEAKER));
+    assert_eq!(app.data().settings.stage.layout, crate::stage::presets::AUTOMATIC, "the default stays Automatic");
     g(&op).invoke_fill_picker();
-    assert_eq!(g(&op).get_picker_current(), 3);
+    assert_eq!(g(&op).get_picker_current(), 4);
+    // The first row goes back to Automatic.
+    g(&op).invoke_pick(0);
+    assert_eq!(app.stage_for_now(), None);
+    g(&op).invoke_fill_picker();
+    assert_eq!(g(&op).get_picker_current(), 0);
+    // A layout as the stage default: the first row says so.
+    app.data().settings.stage.layout = BAND;
+    g(&op).invoke_fill_picker();
+    assert_eq!(g(&op).get_picker_names().row_data(0).unwrap(), "Usual · Band");
     g(&op).invoke_edit_layouts();
     assert_eq!(op.dialog(), Some(DialogKind::StageLayouts));
 }
 
 #[test]
-fn settings_video_tab_picks_the_stage_layout() {
+fn settings_stage_tab_picks_automatic_and_its_layouts() {
     let app = test_app();
     let op = opened(&app);
-    crate::ui::dialogs::settings::open(&op, crate::ui::dialogs::SettingsTab::Video);
+    crate::ui::dialogs::settings::open(&op, crate::ui::dialogs::SettingsTab::Stage);
     let s = crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>();
-    assert_eq!(s.get_stage_layout_names().row_count(), 6);
-    assert_eq!(s.get_stage_layout(), 0);
-    s.set_stage_layout(2);
+    assert_eq!(s.get_stage_layout_names().row_count(), 7);
+    assert_eq!(s.get_stage_layout_names().row_data(0).unwrap(), "Automatic");
+    assert_eq!(s.get_stage_layout(), 0, "new installs are Automatic");
+    assert_eq!(s.get_stage_auto_names().row_count(), 6);
+    let name = |i: i32| s.get_stage_auto_names().row_data(i as usize).unwrap().to_string();
+    assert_eq!((name(s.get_stage_auto_songs()), name(s.get_stage_auto_decks()), name(s.get_stage_auto_other())),
+        ("Band".into(), "Slides and notes".into(), "Classic".into()));
+    s.set_stage_auto_songs(1);
     let mut settings = app.data().settings.clone();
     read_settings(&s, &mut settings);
+    assert_eq!(settings.stage.layout, crate::stage::presets::AUTOMATIC);
+    assert_eq!(settings.stage.auto.songs, crate::stage::presets::LYRICS_ONLY);
+    s.set_stage_layout(3);
+    read_settings(&s, &mut settings);
     assert_eq!(settings.stage.layout, BAND);
+}
+
+#[test]
+fn the_automatic_pickers_show_only_under_automatic() {
+    let app = test_app();
+    let op = opened(&app);
+    crate::ui::dialogs::settings::open(&op, crate::ui::dialogs::SettingsTab::Stage);
+    let shown = || crate::ui::dialogs::settings::testing::find_all(&op, "StagePage::stage-auto-songs").len();
+    assert_eq!(shown(), 1);
+    crate::ui::dialogs::settings_window::win(&op).global::<SettingsDlg>().set_stage_layout(3);
+    assert_eq!(shown(), 0);
 }
 
 #[tokio::test]

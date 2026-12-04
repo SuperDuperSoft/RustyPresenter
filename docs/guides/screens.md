@@ -19,7 +19,10 @@ RustyPresenter uses up to three kinds of screen:
 
 ## The stage screen
 
-- **Window → Stage layouts…** chooses what the stage screen shows and where.
+- **Automatic** is the usual stage layout. It changes by itself with what is live: a song shows **Band** (chords, the part of the song, what comes next), a slide deck (PowerPoint, Keynote, PDF, Google Slides) or anything with notes shows **Slides and notes**, and everything else shows **Classic**.
+- To change which layout Automatic uses for songs, slide decks or everything else, go to **Settings → Stage screen**.
+- The **Layout** button at the top picks a different layout for the item on screen. It goes back to Automatic when the next item goes live.
+- **Window → Stage layouts…** makes your own layouts: what the stage screen shows and where.
 - **Window → Stage message…** sends a short message to the band or speaker ("2 minutes left"). Leave it empty to take it down. `F7` clears it too.
 - A phone or tablet can show the stage screen as well. See [Phone remote](remote.md).
 

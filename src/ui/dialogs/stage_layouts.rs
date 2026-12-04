@@ -588,47 +588,90 @@ fn cancel(op: &Rc<Operator>, ed: &Rc<RefCell<Editor>>) {
     });
 }
 
-/// The top bar's picker: every layout's name, the one on stage, and what the rows do. Connected once per window.
+/// The top bar's picker: the stage default first ("Automatic · Band"), then every layout, which a click shows for
+/// the live item only (`stage/layout/now`), and what the rows do. Connected once per window.
 pub(crate) fn wire(op: &Rc<Operator>) {
     let g = op.ui.global::<StageLayoutsDlg>();
     let me = Rc::downgrade(op);
     g.on_fill_picker(move || if let Some(op) = me.upgrade() {
-        let Some(snap) = op.state.borrow().snap.clone() else { return };
-        let (names, current) = picker(&snap.data.stage_layouts, snap.data.settings.stage.layout);
+        let app = op.app();
+        let on = crate::stage::auto::for_live(&app, &app.live_view());
+        let (names, current) = picker(&app.data().stage_layouts, &on);
         let g = op.ui.global::<StageLayoutsDlg>();
         g.set_picker_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
         g.set_picker_current(current as i32);
     });
     let me = Rc::downgrade(op);
     g.on_pick(move |i| if let Some(op) = me.upgrade() {
-        let Some(snap) = op.state.borrow().snap.clone() else { return };
-        let Some(l) = presets::all_layouts(&snap.data.stage_layouts).nth(i.max(0) as usize) else { return };
-        set_default(&op, l.id, &l.name, |_| {});
+        let i = i.max(0) as usize;
+        let chosen = if i == 0 { None } else {
+            let Some(l) = presets::all_layouts(&op.app().data().stage_layouts).nth(i - 1).map(|l| (l.id, l.name.clone())) else { return };
+            Some(l)
+        };
+        set_for_now(&op, chosen);
     });
     let me = Rc::downgrade(op);
     g.on_edit_layouts(move || if let Some(op) = me.upgrade() { open(&op) });
 }
 
-/// Every layout's name, and the index of the one on stage (Classic when the default names no layout).
-pub fn picker(church: &[StageLayout], default: Uuid) -> (Vec<String>, usize) {
+/// Sends `stage/layout/now`: `chosen` (id, name) for the live item, or `None` for the stage default, and says what
+/// the stage shows.
+fn set_for_now(op: &Rc<Operator>, chosen: Option<(Uuid, String)>) {
+    let me = Rc::downgrade(op);
+    let id = chosen.as_ref().map(|c| c.0);
+    op.ops().call::<serde_json::Value>("stage/layout/now", serde_json::json!({ "id": id }), move |r| {
+        let Some(op) = me.upgrade() else { return };
+        match r {
+            Ok(_) => {
+                let text = match &chosen {
+                    Some((_, name)) => s::on_stage_for_item(name),
+                    None => { let app = op.app(); s::now_on_stage(&crate::stage::auto::for_live(&app, &app.live_view()).label) }
+                };
+                op.toast(text, false)
+            }
+            Err(e) => op.toast(e, true),
+        }
+    });
+}
+
+/// The top bar's rows: what the stage shows without a pick ("Automatic · Band"), then every layout's name; and the
+/// row ticked (the pick for the live item, else the first).
+pub fn picker(church: &[StageLayout], on: &crate::stage::auto::OnStage) -> (Vec<String>, usize) {
     let all: Vec<&StageLayout> = presets::all_layouts(church).collect();
-    let current = all.iter().position(|l| l.id == default).unwrap_or(0);
-    (all.iter().map(|l| l.name.clone()).collect(), current)
+    let current = on.picked.and_then(|id| all.iter().position(|l| l.id == id)).map_or(0, |i| i + 1);
+    (std::iter::once(on.usual.clone()).chain(all.iter().map(|l| l.name.clone())).collect(), current)
 }
 
-/// Settings → General → Screens and graphics: the stage layout choice, filled from the stored data.
-pub(crate) fn fill_settings(g: &SettingsDlg, church: &[StageLayout], default: Uuid) {
-    let (names, current) = picker(church, default);
-    let ids: Vec<SharedString> = presets::all_layouts(church).map(|l| l.id.to_string().into()).collect();
-    g.set_stage_layout_names(ModelRc::new(VecModel::from(names.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+/// Settings → Stage: the stage layout choice (Automatic first, then every layout) and the three layouts Automatic
+/// uses, filled from the stored data. A default that names no layout shows as Automatic.
+pub(crate) fn fill_settings(g: &SettingsDlg, church: &[StageLayout], stage: &crate::stage::StageSettings) {
+    let all: Vec<&StageLayout> = presets::all_layouts(church).collect();
+    let at = |id: Uuid| all.iter().position(|l| l.id == id);
+    let names: Vec<SharedString> = all.iter().map(|l| l.name.as_str().into()).collect();
+    let ids: Vec<SharedString> = std::iter::once(presets::AUTOMATIC).chain(all.iter().map(|l| l.id)).map(|id| id.to_string().into()).collect();
+    g.set_stage_layout_names(ModelRc::new(VecModel::from(std::iter::once(s::automatic().into()).chain(names.iter().cloned()).collect::<Vec<_>>())));
     g.set_stage_layout_ids(ModelRc::new(VecModel::from(ids)));
-    g.set_stage_layout(current as i32);
+    g.set_stage_layout(at(stage.layout).map_or(0, |i| i as i32 + 1));
+    // A pick that names no layout shows the usual one for it.
+    let usual = crate::stage::auto::AutoLayouts::default();
+    let pick = |id: Uuid, or: Uuid| at(id).or_else(|| at(or)).unwrap_or(0) as i32;
+    g.set_stage_auto_names(ModelRc::new(VecModel::from(names)));
+    g.set_stage_auto_songs(pick(stage.auto.songs, usual.songs));
+    g.set_stage_auto_decks(pick(stage.auto.decks, usual.decks));
+    g.set_stage_auto_other(pick(stage.auto.other, usual.other));
 }
 
-/// The stage layout chosen in Settings → General → Screens and graphics.
+/// The stage layout and Automatic's three layouts chosen in Settings → Stage.
 pub(crate) fn read_settings(g: &SettingsDlg, s: &mut crate::model::Settings) {
     use slint::Model;
-    if let Some(id) = g.get_stage_layout_ids().row_data(g.get_stage_layout().max(0) as usize).and_then(|id| id.parse().ok()) { s.stage.layout = id }
+    let ids = g.get_stage_layout_ids();
+    let id = |row: i32| ids.row_data(row.max(0) as usize).and_then(|id| id.parse::<Uuid>().ok());
+    if let Some(id) = id(g.get_stage_layout()) { s.stage.layout = id }
+    // The three lists have no Automatic row.
+    let auto = &mut s.stage.auto;
+    for (pick, row) in [(&mut auto.songs, g.get_stage_auto_songs()), (&mut auto.decks, g.get_stage_auto_decks()), (&mut auto.other, g.get_stage_auto_other())] {
+        if let Some(id) = id(row + 1) { *pick = id }
+    }
 }
 
 #[cfg(test)]

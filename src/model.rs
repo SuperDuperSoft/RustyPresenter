@@ -648,7 +648,7 @@ pub struct Settings {
     /// The language the app is shown in (I18N): `""` follows the computer, else a code such as `es` or `pt-BR`.
     /// Changed only by `settings/language`.
     pub ui_language: String,
-    /// The stage screen's layout (FEAT-3). A value this version can't read loads as Classic.
+    /// The stage screen's layout (FEAT-3). A value this version can't read loads as Automatic.
     #[serde(deserialize_with = "crate::lenient::or_default")]
     pub stage: crate::stage::StageSettings,
     /// N31: phone remote password, stage view on phones, TCP control. Saved only by `network/save`.
@@ -954,6 +954,8 @@ impl Data {
         }
         // FEAT-3: hand-edited stage layouts made safe to draw.
         for l in &mut self.stage_layouts { changed |= crate::stage::geom::sanitise_layout(l); }
+        // December 3, 2026: a stage default of Classic or Band becomes Automatic, once.
+        changed |= self.settings.stage.upgrade_to_automatic();
         // N26: hand-edited designed slides made safe to draw.
         for i in self.services.iter_mut().flat_map(|s| &mut s.items) {
             if let ItemKind::Design { slides, .. } = &mut i.kind { for d in slides { changed |= d.sanitise() } }

@@ -96,13 +96,11 @@ struct Shown { live: LiveUpdate, layout: StageLayout, slides: Arc<[Slide]>, time
 /// The size the stage draws designed slides at.
 const DESIGNED: (u32, u32) = (960, 540);
 
-/// The layout on stage is the church's stage default (Classic when it names no layout), built-in or the church's own.
+/// The layout on stage: the top bar's pick for the live item, else the stage default, which is Automatic (a layout
+/// for what is live) or a layout (`stage::auto`). The phone's stage page shows the same one.
 fn read(app: &App, live: LiveUpdate, screen: &StageScreen) -> Shown {
     let pictures = &screen.pictures;
-    let layout = {
-        let d = app.data();
-        stage::active_layout(&d.stage_layouts, None, None, Some(d.settings.stage.layout)).clone()
-    };
+    let layout = stage::auto::for_live(app, &live).layout;
     // What the live view and the data were when this was read: the pictures and slides kept are redone when it moves.
     let at = (live.version, screen.data_gen.load(Ordering::Acquire));
     let slides = if layout.id == presets::CLASSIC { Arc::default() } else { screen.slides(app, at) };
@@ -850,6 +848,7 @@ mod tests {
         image::RgbaImage::from_pixel(32, 18, image::Rgba([200, 30, 30, 255])).save(app.store.asset_path("s1.png")).unwrap();
         {
             let mut data = app.data();
+            data.settings.stage.layout = crate::stage::presets::CLASSIC;
             let deck = crate::model::Deck { id: Uuid::new_v4(), title: "Talk".into(), slides: vec!["s1.png".into()], notes: vec![], transitions: vec![], advance_ms: vec![], show: None };
             let item = ServiceItem { id: Uuid::new_v4(), kind: ItemKind::Deck { deck_id: deck.id }, background: None, notes: String::new(), theme: None };
             data.decks.push(deck);
@@ -877,6 +876,7 @@ mod tests {
         let id = Uuid::new_v4();
         let kind = ItemKind::Design { title: "Talk".into(), slides: vec![Design { objects: vec![a, b], anims: vec![fly], ..Default::default() }] };
         app.data().services[0].items.push(ServiceItem { id, kind, background: None, notes: String::new(), theme: None });
+        app.data().settings.stage.layout = crate::stage::presets::CLASSIC;
         let cmd = |cmd| { let base = app.live_view().version; assert!(app.command(Envelope { id: Uuid::new_v4().to_string(), base: Some(base), cmd }).ok) };
         cmd(Command::Show { item_id: id, slide: 0 });
         let stage = Stage::open(app.clone(), None).unwrap();
@@ -916,6 +916,59 @@ mod tests {
         let stage = Stage::open(app_with_layout(Uuid::from_u128(42)), None).unwrap();
         assert!(!stage.ui.get_use_cells());
         stage.ui.hide().unwrap();
+    }
+
+    /// December 3, 2026: Automatic shows Band for a song and Slides and notes for a PowerPoint, and a layout picked
+    /// from the top bar lasts only while its item is live.
+    #[test]
+    fn automatic_follows_what_is_live_and_a_pick_lasts_one_item() {
+        use crate::stage::presets::{BAND, CLASSIC, SLIDES_NOTES, SPEAKER};
+        i_slint_backend_testing::init_no_event_loop();
+        let app = test_app();
+        let song = Song { id: Uuid::new_v4(), title: "Grace".into(), lyrics: "Verse 1
+Amazing grace
+
+Chorus
+My chains are gone".into(),
+            arrangement: vec!["Verse 1".into(), "Chorus".into()], ..Default::default() };
+        let item = |kind| ServiceItem { id: Uuid::new_v4(), kind, background: None, notes: String::new(), theme: None };
+        let song_item = item(ItemKind::Song { song_id: song.id, arrangement: None });
+        let deck = Deck { id: Uuid::new_v4(), title: "Talk".into(), slides: vec!["s1.png".into(), "s2.png".into()], notes: vec!["Tell the story".into()], transitions: vec![], advance_ms: vec![], show: None };
+        let deck_item = item(ItemKind::Deck { deck_id: deck.id });
+        let bible = item(ItemKind::Scripture { reference: "John 3:16".into(), translation: "KJV".into(), verses: vec![VerseText::new("John 3:16", "For God so loved")],
+            per_slide: 0, text_size: 0, also: vec![], layout: Default::default(), breaks: Default::default() });
+        {
+            let mut d = app.data();
+            assert_eq!(d.settings.stage.layout, crate::stage::presets::AUTOMATIC, "new installs are Automatic");
+            d.songs.push(song);
+            d.decks.push(deck);
+            d.services[0].items.extend([song_item.clone(), deck_item.clone(), bible.clone()]);
+        }
+        let screen = StageScreen::default();
+        let on_stage = || read(&app, LiveUpdate::new(app.live_view()), &screen).layout.id;
+        let show_item = |id| { let base = app.live_view().version; assert!(app.command(Envelope { id: Uuid::new_v4().to_string(), base: Some(base), cmd: Command::Show { item_id: id, slide: 0 } }).ok) };
+        assert_eq!(on_stage(), CLASSIC, "nothing live");
+        show_item(song_item.id);
+        assert_eq!(on_stage(), BAND);
+        show_item(deck_item.id);
+        assert_eq!(on_stage(), SLIDES_NOTES, "the notes show for a PowerPoint");
+        let label = crate::stage::auto::for_live(&app, &app.live_view()).label;
+        assert_eq!(label, "Automatic · Slides and notes");
+        show_item(bible.id);
+        assert_eq!(on_stage(), CLASSIC);
+        // A layout picked for the song, then the PowerPoint: its notes show again.
+        show_item(song_item.id);
+        app.set_stage_for_now(Some(SPEAKER));
+        assert_eq!(on_stage(), SPEAKER);
+        show_item(deck_item.id);
+        assert_eq!(on_stage(), SLIDES_NOTES);
+        assert_eq!(app.stage_for_now(), None, "let go once another item went live");
+        show_item(song_item.id);
+        assert_eq!(on_stage(), BAND, "and not picked up again when the song comes back");
+        // The phone's stage page shows the same layout.
+        let mut state = crate::stage::StageState::default();
+        let json = crate::network::stage_view::stage_json(&app, &mut state);
+        assert!(json["cells"].as_array().unwrap().iter().any(|c| c["kind"] == "chords" || c["text"] == "Amazing grace"), "{json}");
     }
 
     #[test]

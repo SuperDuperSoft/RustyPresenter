@@ -11,7 +11,7 @@ Free for any church. No account and no subscription.
 - **Songs.** Type or paste the words, or bring them in from SongSelect. Each verse and chorus gets its own label and colour.
 - **Bible.** Type `John 3:16` and press Enter. KJV, WEB and BSB are built in and need no internet. NIV works online. Over a thousand more Bibles, in over a thousand languages, can be added. Up to three show side by side.
 - **Slides, videos, pictures and music.** PowerPoint, Keynote and PDF files, and almost any video or audio file.
-- **Two screens.** The audience screen for the room, and a stage screen for the band and the speaker, with the words and messages from the operator.
+- **Two screens.** The audience screen for the room, and a stage screen for the band and the speaker, with the words and messages from the operator. The stage screen changes by itself: chords for songs, notes for slide decks.
 - **Phone remote.** Run the slides from a phone or tablet on the same Wi-Fi. Nothing to install on the phone.
 - **Livestream and recording.** Send the service to YouTube or Facebook, or save it as a video.
 - **Auto-follow.** The app listens to the singing and moves the song slides by itself.

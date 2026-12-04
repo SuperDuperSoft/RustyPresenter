@@ -133,10 +133,8 @@ pub fn stage_json(app: &App, state: &mut StageState) -> Value { stage_json_of(ap
 /// the layout shows the time: a clock or a timer, which a view draws again every second.
 fn stage_json_of(app: &App, state: &mut StageState, live: &crate::app::LiveView) -> (Value, bool) {
     let timers = app.timers();
-    let layout = {
-        let d = app.data();
-        stage::active_layout(&d.stage_layouts, None, None, Some(d.settings.stage.layout)).clone()
-    };
+    // The same layout as the stage window (`stage::auto`).
+    let layout = stage::auto::for_live(app, live).layout;
     let shows_time = layout.elements.iter().filter_map(|e| e.known()).any(|e| matches!(e.kind, ElementKind::Clock { .. } | ElementKind::Timer { .. }));
     state.track_timers(&timers);
     let v = {

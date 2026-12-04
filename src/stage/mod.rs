@@ -1,6 +1,7 @@
 //! FEAT-3 stage layouts, the pure core (no UI): boxes on the stage screen, what each can show,
 //! the built-in layouts (`presets`) and the compositor that fills the boxes from live state (`view`).
 pub mod actions;
+pub mod auto;
 pub mod chords;
 pub mod geom;
 pub mod lossless;
@@ -159,16 +160,33 @@ pub struct ResolvedStyle {
     pub fill: Option<String>,
 }
 
-/// The church's stage settings (`Settings.stage`). Old data loads as Classic.
+/// The church's stage settings (`Settings.stage`). New installs, and data that can't be read, are Automatic.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct StageSettings {
-    /// The stage default layout.
+    /// The stage default layout: a layout, or `presets::AUTOMATIC` (a layout for what is live, `auto`).
     pub layout: Uuid,
+    /// The layouts Automatic uses.
+    pub auto: auto::AutoLayouts,
+    /// December 3, 2026: the default was moved to Automatic once (`upgrade_to_automatic`). Missing in older data.
+    #[serde(default)]
+    pub automatic_once: bool,
 }
 
 impl Default for StageSettings {
-    fn default() -> Self { StageSettings { layout: presets::CLASSIC } }
+    fn default() -> Self { StageSettings { layout: presets::AUTOMATIC, auto: auto::AutoLayouts::default(), automatic_once: true } }
+}
+
+impl StageSettings {
+    /// Once: a stage default of Classic or Band (what older versions offered for songs) becomes Automatic, so songs
+    /// show Band and slide decks their notes by themselves. A church's own layout as the default is kept. True when
+    /// something changed.
+    pub fn upgrade_to_automatic(&mut self) -> bool {
+        if self.automatic_once { return false }
+        self.automatic_once = true;
+        if matches!(self.layout, presets::CLASSIC | presets::BAND) { self.layout = presets::AUTOMATIC }
+        true
+    }
 }
 
 /// Which layout is on stage: the "for now" choice, then the live item's, then the default, then Classic.
@@ -263,12 +281,12 @@ mod tests {
     }
 
     #[test]
-    fn stage_settings_load_old_and_bad_data_as_classic() {
+    fn stage_settings_load_old_and_bad_data_as_automatic() {
         use crate::model::Settings;
         let old: Settings = serde_json::from_str(r#"{"lines_per_slide":3}"#).unwrap();
-        assert_eq!((old.stage.layout, old.lines_per_slide), (presets::CLASSIC, 3));
+        assert_eq!((old.stage.layout, old.lines_per_slide), (presets::AUTOMATIC, 3));
         let bad: Settings = serde_json::from_str(r#"{"lines_per_slide":3,"stage":{"layout":42}}"#).unwrap();
-        assert_eq!((bad.stage.layout, bad.lines_per_slide), (presets::CLASSIC, 3));
+        assert_eq!((bad.stage.layout, bad.lines_per_slide), (presets::AUTOMATIC, 3));
         let s: Settings = serde_json::from_str(&format!(r#"{{"stage":{{"layout":"{}"}}}}"#, presets::BAND)).unwrap();
         assert_eq!(s.stage.layout, presets::BAND);
         assert_eq!(serde_json::to_value(&s).unwrap()["stage"]["layout"], presets::BAND.to_string());

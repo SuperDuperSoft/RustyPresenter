@@ -2058,3 +2058,37 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
   go-live tests, which passed run again alone, one at a time (10 of 10). The real "Sometimes By Step" sample test
   (`RP_CHORD_SAMPLE`, `--ignored`) passes with whole words. `i18n_catalogs`, `cleanup` and `words` pass. The 58 new
   texts are in all 13 languages (machine-drafted like the rest; they need a native speaker's look).
+
+### December 3, 2026 — Automatic stage layout (branch `stage-auto`)
+
+- **Why:** picking Band from the top bar's Layout menu made Band the stage default for good, so a PowerPoint shown
+  after the songs had no notes on the stage screen. The stage now changes by itself.
+- **Automatic** (`stage::auto`, `presets::AUTOMATIC`, not a layout): the new stage default. A song shows Band, a slide
+  deck (PowerPoint, Keynote, PDF, Google Slides, pictures, designed slides) or any item with notes shows Slides and
+  notes, everything else (Bible, text, videos, nothing live) Classic. Settings → Stage screen has three lists under
+  Automatic to change those ("For songs", "For slide decks and notes", "For everything else"), kept in
+  `StageSettings.auto`. A deleted layout there goes back to the usual one.
+- **Order on stage:** the top bar's pick for the live item, then the item's own layout (items don't name one yet; the
+  slot is there), then the default (Automatic or a layout), then Classic. The top bar's pick beats the item's own
+  because the operator chose it just then.
+- **Top bar Layout menu:** first row "Automatic · Band" (what Automatic shows now; "Usual · Speaker" when the default is
+  a layout), then every layout, with a line saying a pick lasts until the next item. A pick is kept in memory only
+  (`App::stage_for_now`, action `stage/layout/now`) and let go when another item goes live, when the default changes
+  and when a macro sets the stage layout. "Use on stage" in the editor and Settings still set the default.
+- **Moving over:** once, at load, a stage default of Classic or Band becomes Automatic (`StageSettings::automatic_once`);
+  a church's own layout or another built-in as the default is kept. New installs are Automatic.
+- **Phone stage page** uses the same `stage::auto::for_live` as the stage window, so both show the same layout.
+- **Macros:** "Let the stage layout follow the slides" (`StageLayoutAuto`) now works: it sets the default to Automatic.
+  A macro step naming a layout still sets the default (unchanged).
+- **Not done:** a stage layout per service item (Item edit has none in this version); the pre-service tab's stage
+  list has no Automatic row.
+- **Tests:** `stage::auto` (song → Band, deck → Slides and notes, Bible → Classic, a church's own picks, the pick for
+  one item, deleted picks, moving Band/Classic to Automatic once, a church's own default kept, old JSON loads),
+  `stage::actions` (`stage/layout/now`, Automatic as the default), `ui::stage` (the stage window follows a song, a
+  PowerPoint and a Bible passage; a pick is let go on the next item; the phone's stage JSON matches),
+  `ui::dialogs::stage_layouts` (the top bar menu, Settings' three lists shown only under Automatic),
+  `automation::actions` (the follow-the-slides macro step). Run: `stage`, `automation::actions`, `settings_window`
+  filters, 252 passed.
+- **Not verified by a person:** the Settings → Stage screen lists and the top bar menu's new line on a real screen,
+  the stage window and a phone switching layouts during a real service, and the move to Automatic on a real
+  `data.json`.

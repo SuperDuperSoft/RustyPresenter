@@ -472,7 +472,7 @@ export component StageLayoutButton inherits Rectangle {
         icon: "chevron-down";
         text: @tr("Layout");
         narrow: root.narrow;
-        tooltip: @tr("Choose the stage layout");
+        tooltip: @tr("Choose the stage layout for the item on screen");
         clicked => {
             StageLayoutsDlg.fill-picker();
             menu.show();
@@ -485,7 +485,7 @@ export component StageLayoutButton inherits Rectangle {
         x: DockGuard.place-x(root.absolute-position.x, root.absolute-position.y + root.height + 4px, 240px, self.height) - root.absolute-position.x;
         y: root.height + 4px;
         width: 240px;
-        height: (StageLayoutsDlg.picker-names.length + 1) * 32px + 17px;
+        height: (StageLayoutsDlg.picker-names.length + 1) * 32px + 17px + 40px;
         close-policy: close-on-click-outside;
         Rectangle {
             background: Theme.panel-2;
@@ -494,6 +494,20 @@ export component StageLayoutButton inherits Rectangle {
             border-radius: 9px;
             VerticalLayout {
                 padding: 4px;
+                // The first row is the stage default (Automatic); a layout picked below lasts for this item only.
+                HorizontalLayout {
+                    height: 40px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    picker-note := Text {
+                        text: @tr("A layout picked here is used until the next item goes live.");
+                        color: Theme.muted;
+                        font-family: Theme.font;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
                 for n[i] in StageLayoutsDlg.picker-names: pick-row := Rectangle {
                     height: 32px;
                     border-radius: 6px;

@@ -547,13 +547,22 @@ impl App {
         }
     }
 
+    fn set_stage_default(&self, layout: Uuid) {
+        match self.edit(|d| { d.settings.stage.layout = layout; Ok(()) }) {
+            Ok(()) => self.set_stage_for_now(None),
+            Err(e) => self.set_notice(&e),
+        }
+    }
+
     /// A stage step, after the screen steps (FEAT-3).
     fn stage_step(&self, step: PlannedStep) {
         match step {
             PlannedStep::StageMessageShow { text } => self.set_stage_message(text.trim()),
             PlannedStep::StageMessageHide => self.set_stage_message(""),
-            PlannedStep::StageLayout { layout } => if let Err(e) = self.edit(|d| { d.settings.stage.layout = layout; Ok(()) }) { self.set_notice(&e) },
-            PlannedStep::StageLayoutAuto => self.set_notice(&strings::stage_auto_not_yet()),
+            // The stage default; a layout the top bar picked for the live item is let go, so the step is seen.
+            PlannedStep::StageLayout { layout } => self.set_stage_default(layout),
+            // "Let the stage layout follow the slides": Automatic (`stage::auto`).
+            PlannedStep::StageLayoutAuto => self.set_stage_default(crate::stage::presets::AUTOMATIC),
             PlannedStep::StreamScene { scene } => self.set_stream_scene(scene),
             PlannedStep::CameraPosition { camera, position } => self.move_camera(camera, position),
             // The operator's window takes it on its next tick (`Operator::take_clip_request`).

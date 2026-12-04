@@ -272,6 +272,9 @@ pub struct App {
     stage_message: Mutex<String>,
     /// See `LiveView::stage_only`. Gone when the app closes.
     stage_only: Mutex<Option<StageOnly>>,
+    /// The stage layout picked from the top bar for the live item only (`stage::auto`). Gone when another item
+    /// goes live (`live_view`), when the stage default changes, and when the app closes.
+    stage_for_now: Mutex<Option<crate::stage::auto::ForNow>>,
     pub remote_conns: AtomicUsize,
     /// N31: stage view sign-ins and the TCP control.
     pub(crate) net: crate::network::NetState,
@@ -388,7 +391,7 @@ impl App {
             store, data: crate::tracked::Tracked::new(data), live: Mutex::new(Live::new()), tx, live_order: Mutex::new(None), port, lan_url,
             screens: OnceLock::new(), applied: Mutex::default(), screens_sync: Mutex::default(), pairing: Mutex::new(None), phones: Mutex::new(phones),
             attempts: Mutex::new(HashMap::new()), jobs: Mutex::new(vec![]), job_ends: Mutex::default(), cancels: Mutex::new(HashMap::new()),
-            room_conns: AtomicUsize::new(0), stage_conns: AtomicUsize::new(0), stage_message: Mutex::default(), stage_only: Mutex::default(), remote_conns: AtomicUsize::new(0), net: Default::default(),
+            room_conns: AtomicUsize::new(0), stage_conns: AtomicUsize::new(0), stage_message: Mutex::default(), stage_only: Mutex::default(), stage_for_now: Mutex::default(), remote_conns: AtomicUsize::new(0), net: Default::default(),
             state_writer: Mutex::new(None), state_seq: AtomicU64::new(0), resume: Mutex::new(HashMap::new()), probe_mpv: OnceLock::new(), converters: OnceLock::new(),
             bible_downloads: tokio::sync::Mutex::new(()), fade_ticking: AtomicBool::new(false), youtube, read_only: AtomicBool::new(false), usage, search: OnceLock::new(),
             history: Mutex::default(), save_seq: AtomicU64::new(0), saved_seq: Mutex::new(0), unsaved: AtomicBool::new(false),
@@ -518,7 +521,7 @@ impl App {
             clear_epoch: live.clear_epoch,
             stage_message: self.stage_message.lock().unwrap().clone(),
             drawing: live.drawing.clone(),
-            stage_only: self.stage_only.lock().unwrap().clone(),
+            stage_only: { self.let_go_of_stage_pick(live.item.as_ref().map(|i| i.item_id)); self.stage_only.lock().unwrap().clone() },
             look_fade_ms: data.settings.look_fade_ms,
             follow: self.follow_view(&data, &live),
         }
@@ -950,6 +953,22 @@ impl App {
     pub(crate) fn set_stage_message(&self, text: &str) {
         *self.stage_message.lock().unwrap() = text.to_string();
         self.broadcast_live();
+    }
+
+    /// The stage layout picked from the top bar for the live item, if one is (`stage::auto::ForNow`).
+    pub fn stage_for_now(&self) -> Option<crate::stage::auto::ForNow> { *self.stage_for_now.lock().unwrap() }
+
+    /// Picks stage layout `layout` until another item goes live; `None` goes back to the stage default.
+    pub(crate) fn set_stage_for_now(&self, layout: Option<Uuid>) {
+        let item = self.live().item.as_ref().map(|i| i.item_id);
+        *self.stage_for_now.lock().unwrap() = layout.map(|layout| crate::stage::auto::ForNow { layout, item });
+        self.broadcast_live();
+    }
+
+    /// The top bar's pick is let go once an item other than the one it was picked for is live.
+    fn let_go_of_stage_pick(&self, live_item: Option<Uuid>) {
+        let mut pick = self.stage_for_now.lock().unwrap();
+        if pick.is_some_and(|p| p.while_live(live_item).is_none()) { *pick = None }
     }
 
     /// N29: the stage-only slide, without building a whole live view.

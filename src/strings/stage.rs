@@ -109,6 +109,15 @@ pub fn delete() -> String { tr!("Delete") }
 pub fn saved() -> String { tr!("Stage layouts saved.") }
 /// After a layout is picked for the stage.
 pub fn now_on_stage(name: &str) -> String { tr!("The stage shows “{name}”.", name = name) }
+
+/// December 3, 2026: Automatic, the stage default that follows what is live (`stage::auto`).
+pub fn automatic() -> String { tr!("Automatic") }
+/// What Automatic chose: "Automatic · Band".
+pub fn automatic_shows(layout: &str) -> String { tr!("Automatic · {layout}", layout = layout) }
+/// The top bar's Layout menu: its first row when the stage default is a layout, not Automatic.
+pub fn usual_layout(layout: &str) -> String { tr!("Usual · {layout}", layout = layout) }
+/// After a layout is picked from the top bar for the live item.
+pub fn on_stage_for_item(name: &str) -> String { tr!("The stage shows “{name}” until the next item.", name = name) }
 /// A new Text box's words.
 pub fn your_words() -> String { tr!("Your words here") }
 

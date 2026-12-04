@@ -385,6 +385,12 @@ export global SettingsDlg {
     in property <[string]> stage-layout-names;
     in property <[string]> stage-layout-ids;
     in-out property <int> stage-layout;
+    /// Automatic's three layouts (December 3, 2026): every layout's name, and the one for songs, for slide decks
+    /// and slides with notes, and for everything else.
+    in property <[string]> stage-auto-names;
+    in-out property <int> stage-auto-songs;
+    in-out property <int> stage-auto-decks;
+    in-out property <int> stage-auto-other;
     in property <[string]> audio-names;
     in-out property <int> audio-index;
     /// Graphics (`video::graphics`): the choices this build has, the saved one, and "In use now: …".

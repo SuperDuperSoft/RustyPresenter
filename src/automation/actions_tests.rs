@@ -637,3 +637,17 @@ fn a_powerpoint_slides_own_time_turns_it_and_stops_on_the_last() {
     act(&app, "deck/transitions", serde_json::json!({ "id": deck_id, "transitions": [] })).unwrap();
     assert_eq!(app.data().decks[0].advance_ms, vec![Some(5000); 3]);
 }
+
+#[test]
+fn a_macro_can_let_the_stage_layout_follow_the_slides() {
+    use crate::stage::presets::{AUTOMATIC, SPEAKER};
+    let app = test_app();
+    app.data().settings.stage.layout = SPEAKER;
+    act(&app, "stage/layout/now", serde_json::json!({ "id": crate::stage::presets::BAND })).unwrap();
+    let m = save_macro(&app, "Follow", vec![MacroStep::StageLayoutAuto]);
+    let r = run_macro(&app, m, Some(version(&app)), None);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(app.data().settings.stage.layout, AUTOMATIC);
+    assert_eq!(app.stage_for_now(), None, "the top bar's pick is let go");
+    assert_eq!(app.live().notice, None);
+}

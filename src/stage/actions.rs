@@ -8,7 +8,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 pub fn handles(action: &str) -> bool {
-    matches!(action, "stage/layouts" | "stage/layouts/replace" | "stage/layout/refs" | "stage/layout/default")
+    matches!(action, "stage/layouts" | "stage/layouts/replace" | "stage/layout/refs" | "stage/layout/default" | "stage/layout/now")
 }
 
 fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ActionError> {
@@ -43,20 +43,32 @@ pub async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Value, Act
             let cleared = app.edit(|d| {
                 let church = refs::plan_replace(&d.stage_layouts, layouts, &deleted)?;
                 let cleared = refs::clear_deleted(&mut d.settings.stage.layout, &mut [], &deleted);
+                d.settings.stage.auto.clear_deleted(&deleted);
                 d.stage_layouts = church;
                 Ok(cleared)
             }).map_err(ActionError::bad)?;
             Ok(json!({ "cleared": cleared }))
         }
-        // The layout the stage shows from now on.
+        // The layout the stage shows from now on (`presets::AUTOMATIC`: Automatic). A pick for the live item is let go.
         "stage/layout/default" => {
             #[derive(Deserialize)] struct R { id: Uuid }
             let R { id } = parse(body)?;
             app.edit(|d| {
-                if presets::find_layout(&d.stage_layouts, id).is_none() { return Err(s::layout_gone()); }
+                if id != presets::AUTOMATIC && presets::find_layout(&d.stage_layouts, id).is_none() { return Err(s::layout_gone()); }
                 d.settings.stage.layout = id;
                 Ok(())
             }).map_err(ActionError::bad)?;
+            app.set_stage_for_now(None);
+            Ok(json!({}))
+        }
+        // The top bar's pick: a layout for the live item only (`stage::auto`); `null` or Automatic goes back to the
+        // stage default.
+        "stage/layout/now" => {
+            #[derive(Deserialize)] struct R { id: Option<Uuid> }
+            let R { id } = parse(body)?;
+            let id = id.filter(|id| *id != presets::AUTOMATIC);
+            if let Some(id) = id && presets::find_layout(&app.data().stage_layouts, id).is_none() { return Err(ActionError::bad(s::layout_gone())) }
+            app.set_stage_for_now(id);
             Ok(json!({}))
         }
         _ => Err(ActionError { status: 404, message: "unknown action".into() }),
@@ -85,7 +97,7 @@ mod tests {
         assert_eq!(app.data().stage_layouts, vec![ours.clone()]);
         let read = act(&app, "stage/layouts", json!({})).await.unwrap();
         assert_eq!(read["layouts"][0]["name"], "Ours");
-        assert_eq!(read["default"], json!(presets::CLASSIC));
+        assert_eq!(read["default"], json!(presets::AUTOMATIC));
     }
 
     #[tokio::test]
@@ -129,6 +141,37 @@ mod tests {
         assert_eq!(app.data().settings.stage.layout, presets::SPEAKER);
         let err = act(&app, "stage/layout/default", json!({ "id": Uuid::new_v4() })).await.unwrap_err();
         assert_eq!(err, "That stage layout is gone.");
+        act(&app, "stage/layout/default", json!({ "id": presets::AUTOMATIC })).await.unwrap();
+        assert_eq!(app.data().settings.stage.layout, presets::AUTOMATIC);
+    }
+
+    #[tokio::test]
+    async fn a_pick_for_now_holds_for_the_live_item_only() {
+        let app = test_app();
+        act(&app, "stage/layout/now", json!({ "id": presets::SPEAKER })).await.unwrap();
+        assert_eq!(app.stage_for_now().map(|f| f.layout), Some(presets::SPEAKER));
+        // Automatic (or nothing) lets it go.
+        act(&app, "stage/layout/now", json!({ "id": presets::AUTOMATIC })).await.unwrap();
+        assert_eq!(app.stage_for_now(), None);
+        act(&app, "stage/layout/now", json!({ "id": presets::BAND })).await.unwrap();
+        act(&app, "stage/layout/now", json!({ "id": null })).await.unwrap();
+        assert_eq!(app.stage_for_now(), None);
+        let err = act(&app, "stage/layout/now", json!({ "id": Uuid::new_v4() })).await.unwrap_err();
+        assert_eq!(err, "That stage layout is gone.");
+        // A new default lets it go too.
+        act(&app, "stage/layout/now", json!({ "id": presets::BAND })).await.unwrap();
+        act(&app, "stage/layout/default", json!({ "id": presets::SPEAKER })).await.unwrap();
+        assert_eq!(app.stage_for_now(), None);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_layout_automatic_uses_puts_the_usual_one_back() {
+        let app = test_app();
+        let ours = layout("Ours");
+        act(&app, "stage/layouts/replace", json!({ "layouts": [ours], "deleted": [] })).await.unwrap();
+        app.data().settings.stage.auto.songs = ours.id;
+        act(&app, "stage/layouts/replace", json!({ "layouts": [], "deleted": [ours.id] })).await.unwrap();
+        assert_eq!(app.data().settings.stage.auto.songs, presets::BAND);
     }
 
     #[test]
