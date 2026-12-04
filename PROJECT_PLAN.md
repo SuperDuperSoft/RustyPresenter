@@ -2058,3 +2058,24 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
   go-live tests, which passed run again alone, one at a time (10 of 10). The real "Sometimes By Step" sample test
   (`RP_CHORD_SAMPLE`, `--ignored`) passes with whole words. `i18n_catalogs`, `cleanup` and `words` pass. The 58 new
   texts are in all 13 languages (machine-drafted like the rest; they need a native speaker's look).
+
+### December 3, 2026 — Auto-advance on editable slides (branch `pptx-advance`)
+
+The note under "PowerPoint transitions" above ("Not yet: `advTm` auto-advance, transitions in the browser output and
+the operator's small monitor") was out of date: 1.0 (`084d267`) already gave picture decks (PowerPoint as pictures,
+.odp) each slide's "After" time, the phone remote's live picture its transitions (`web/remote.js`, `/remote/status`
+`current.transition`) and the operator's live monitor Fade/Through black/Push/Wipe. The one gap left was editable
+slides (PowerPoint, LibreOffice and Keynote as designed slides), which dropped the time.
+- **Designed slides keep their time:** `Design::advance_ms` (saved only when set, at most an hour). The .pptx reader
+  takes `advTm` from the chosen `<p:transition>` (mc:Choice first), the .odp reader the page's automatic duration.
+  In the room the slide's last step (once its click builds are done) turns by itself after that time, using the same
+  auto-advance as picture decks. Keynote's reader reads no transitions or times, so nothing there.
+- **Slide editor:** "Auto-advance after (s)" (empty: Off) under the transition, the same words as Item edit's deck
+  rows; "Use on every slide" copies it with the transition; a new slide keeps it like the transition; typing it is one
+  Undo step.
+- **Tests:** `import::pptx_design::…a_slides_after_time_turns_it_by_itself` (mc:Choice/Fallback and a bare time),
+  `import::odp_design::…notes_transitions_and_times_follow_the_shown_pages`, `design::slide_tests` (only the last
+  step turns; saved only when set; kept under an hour), `design::edit::…a_slides_auto_advance_is_set_copied_and_undone`,
+  `ui::dialogs::design_editor::…a_slides_auto_advance_is_typed_shown_and_saved`.
+- **Not verified by a person:** a real timed .pptx imported as editable slides and run live; the new field's look in
+  the slide editor. The new field reuses texts already translated.

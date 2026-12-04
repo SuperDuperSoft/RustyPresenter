@@ -538,12 +538,12 @@ fn deck_transitions_call(edit: &Edit) -> Option<(&'static str, serde_json::Value
 }
 
 /// A slide's auto-advance time as Item edit shows it, in seconds ("5", "2.5").
-fn advance_text(ms: u32) -> String {
+pub(super) fn advance_text(ms: u32) -> String {
     if ms % 1000 == 0 { (ms / 1000).to_string() } else { format!("{}", f64::from(ms) / 1000.0) }
 }
 
 /// Typed auto-advance seconds in milliseconds: `Ok(None)` when empty (off), `Err` when not a number of seconds.
-fn advance_ms(typed: &str) -> Result<Option<u32>, ()> {
+pub(super) fn advance_ms(typed: &str) -> Result<Option<u32>, ()> {
     let t = typed.trim().replace(',', ".");
     if t.is_empty() { return Ok(None) }
     let secs: f64 = t.parse().map_err(|_| ())?;

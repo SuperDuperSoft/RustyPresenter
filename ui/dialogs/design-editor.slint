@@ -99,6 +99,8 @@ export global DesignDlg {
     in-out property <int> transition-ms: 400;
     in-out property <int> transition-dir;
     in-out property <string> notes;
+    /// The slide's auto-advance seconds as typed ("": off).
+    in-out property <string> advance;
     in property <bool> style-copied;
 
     callback select-slide(int);
@@ -171,6 +173,7 @@ export global DesignDlg {
     callback transition-dir-changed(int);
     callback transition-to-all();
     callback notes-edited(string);
+    callback advance-edited(string);
     callback title-edited(string);
     callback cancel();
     callback save();
@@ -306,6 +309,18 @@ component Inspector inherits VerticalLayout {
             kind-changed(i) => { DesignDlg.transition-changed(i); }
             dir-changed(i) => { DesignDlg.transition-dir-changed(i); }
             ms-changed(v) => { DesignDlg.transition-ms-changed(v); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Text { text: @tr("Auto-advance after (s)"); color: Theme.text; font-family: Theme.font; vertical-alignment: center; }
+            advance := TextField {
+                width: 70px;
+                label: @tr("Auto-advance after (s)");
+                placeholder: @tr("Off");
+                text <=> DesignDlg.advance;
+                edited(t) => { DesignDlg.advance-edited(t); }
+            }
         }
         all-btn := Btn { small: true; text: @tr("Use on every slide"); clicked => { DesignDlg.transition-to-all(); } }
         preview-btn := Btn { small: true; icon: "play"; text: DesignDlg.previewing ? @tr("Stop") : @tr("Preview animations"); clicked => { DesignDlg.preview(); } }

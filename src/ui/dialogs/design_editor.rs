@@ -150,6 +150,11 @@ fn show(g: &DesignDlg, ss: &Session) {
     g.set_transition_dir(d.transition.dir.index());
     g.set_transition_ms(d.transition.ms as i32);
     if g.get_notes().as_str() != d.notes { g.set_notes(d.notes.as_str().into()) }
+    // The seconds as typed stay while they mean this slide's time (or are being typed and not a number yet).
+    let typed = super::item_edit::advance_ms(&g.get_advance());
+    if typed != Ok(d.advance_ms) && !(typed.is_err() && ss.ed_last() == Some(Field::Advance)) {
+        g.set_advance(d.advance_ms.map(super::item_edit::advance_text).unwrap_or_default().into())
+    }
     show_path(g, ss);
     show_panel(g, ss);
 }
@@ -633,6 +638,11 @@ fn connect(op: &Rc<Operator>, ss: &Rc<RefCell<Session>>) {
     on!(on_transition_dir_changed, |e, i: i32| e.ed.set_transition_dir(crate::design::Dir::from_index(i)));
     on!(on_transition_ms_changed, |e, v: i32| e.ed.set_transition_ms(v));
     on!(on_transition_to_all, |e| e.ed.transition_to_all());
+    // Seconds that are not a number yet change nothing (the slide keeps its time until they are).
+    on!(on_advance_edited, |e, t: SharedString| match super::item_edit::advance_ms(&t) {
+        Ok(ms) => e.ed.set_advance(ms),
+        Err(()) => { let ms = e.ed.slide().advance_ms; e.ed.set_advance(ms) }
+    });
     on!(on_notes_edited, |e, t: SharedString| e.ed.set_notes(&t));
     on!(on_title_edited, |e, t: SharedString| e.title = t.to_string());
     let (me, ss2) = (Rc::downgrade(op), ss.clone());

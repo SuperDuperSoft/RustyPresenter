@@ -418,6 +418,8 @@ pub fn design_slides(designs: &[crate::design::Design]) -> Vec<Slide> {
             let play = d.play(step).map(Box::new);
             let mut slide = Slide::new(label, SlideContent::Design { design: d.at_step(step), step, steps, play });
             slide.notes = d.notes.clone();
+            // A slide's own time ("After" in PowerPoint) runs once it is fully built: its last step turns by itself.
+            if step == steps { slide.advance_ms = d.advance_ms }
             out.push(slide);
         }
     }

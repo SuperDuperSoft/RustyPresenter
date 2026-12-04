@@ -12,7 +12,7 @@ pub const STEP: f32 = 1.0;
 
 /// Which setting was changed last, so a slider drag or typing is one undo step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Field { Text, Size, Color, Font, Rotation, Opacity, Fill, OutlineColor, OutlineWidth, Shadow, Soft, Radius, Notes, TransitionMs, PathColor, AnimDelay, AnimDur, AnimAmount, AnimPath }
+pub enum Field { Text, Size, Color, Font, Rotation, Opacity, Fill, OutlineColor, OutlineWidth, Shadow, Soft, Radius, Notes, TransitionMs, Advance, PathColor, AnimDelay, AnimDur, AnimAmount, AnimPath }
 
 /// Align the chosen objects: to each other when there are several, else to the slide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +118,7 @@ impl Editor {
     pub fn add_slide(&mut self, copy: bool) -> Result<(), String> {
         if self.slides.len() >= MAX_SLIDES { return Err(s::too_many_slides()) }
         self.edit(|e| {
-            let mut new = if copy { e.slide().clone() } else { Design { transition: e.slide().transition, ..Design::default() } };
+            let mut new = if copy { e.slide().clone() } else { Design { transition: e.slide().transition, advance_ms: e.slide().advance_ms, ..Design::default() } };
             // The copy's objects get new ids, so its steps must follow them: a step left naming the old
             // ids would count a Next that does nothing (and a paragraph step would have no text box).
             let mut ids = Vec::with_capacity(new.objects.len());
@@ -160,10 +160,16 @@ impl Editor {
         self.edit_slide(Some(Field::TransitionMs), |d| d.transition.ms = ms)
     }
 
-    /// This slide's transition on every slide.
+    /// How long (ms) this slide stays before it turns by itself; `None`: it waits for Next.
+    pub fn set_advance(&mut self, ms: Option<u32>) {
+        let ms = ms.map(|ms| ms.min(crate::model::ADVANCE_MAX_MS));
+        self.edit_slide(Some(Field::Advance), |d| d.advance_ms = ms)
+    }
+
+    /// This slide's transition and auto-advance time on every slide.
     pub fn transition_to_all(&mut self) {
-        let t = self.slide().transition;
-        self.edit(|e| for d in &mut e.slides { d.transition = t });
+        let (t, a) = (self.slide().transition, self.slide().advance_ms);
+        self.edit(|e| for d in &mut e.slides { d.transition = t; d.advance_ms = a });
     }
 
     // ---- objects ----

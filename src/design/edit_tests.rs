@@ -205,6 +205,23 @@ fn slides_add_copy_move_and_delete() {
 }
 
 #[test]
+fn a_slides_auto_advance_is_set_copied_and_undone() {
+    let mut e = Editor::new(vec![Design::default(), Design::default()]);
+    e.set_advance(Some(5000));
+    e.set_advance(Some(50_000));
+    assert_eq!(e.slides[0].advance_ms, Some(50_000));
+    e.undo();
+    assert_eq!(e.slides[0].advance_ms, None, "typing the seconds is one change to undo");
+    e.set_advance(Some(u32::MAX));
+    assert_eq!(e.slides[0].advance_ms, Some(crate::model::ADVANCE_MAX_MS));
+    e.set_advance(Some(4000));
+    e.transition_to_all();
+    assert!(e.slides.iter().all(|d| d.advance_ms == Some(4000)), "Use on every slide copies the time too");
+    e.set_advance(None);
+    assert_eq!((e.slides[0].advance_ms, e.slides[1].advance_ms), (None, Some(4000)));
+}
+
+#[test]
 fn duplicate_and_delete_the_chosen() {
     let mut e = Editor::new(vec![]);
     let a = shape_at(&mut e, r(10.0, 10.0, 10.0, 10.0));

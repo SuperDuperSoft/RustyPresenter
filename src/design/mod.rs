@@ -38,6 +38,10 @@ pub struct Design {
     /// The objects' animation steps, in order (`anim`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anims: Vec<Anim>,
+    /// Turns to the next slide by itself this long (ms) after it is fully shown (PowerPoint's "After", LibreOffice's
+    /// automatic page change). `None`: waits for Next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_ms: Option<u32>,
 }
 
 /// A stored slide as read, before old builds become steps.
@@ -51,11 +55,13 @@ struct DesignWire {
     notes: String,
     #[serde(default)]
     anims: Vec<Anim>,
+    #[serde(default)]
+    advance_ms: Option<u32>,
 }
 
 impl From<DesignWire> for Design {
     fn from(w: DesignWire) -> Design {
-        let mut d = Design { objects: w.objects, transition: w.transition, notes: w.notes, anims: w.anims };
+        let mut d = Design { objects: w.objects, transition: w.transition, notes: w.notes, anims: w.anims, advance_ms: w.advance_ms };
         d.upgrade_builds();
         d
     }
@@ -342,6 +348,7 @@ impl Design {
             }
         }
         self.transition.ms = self.transition.ms.min(TRANSITION_MAX_MS);
+        if let Some(ms) = &mut self.advance_ms { *ms = (*ms).min(crate::model::ADVANCE_MAX_MS) }
         self.upgrade_builds();
         self.sanitise_anims();
         *self != before
@@ -444,5 +451,27 @@ mod slide_tests {
         assert!(matches!(&slides[0].content, SlideContent::Design { design, step: 0, steps: 1, .. } if design.objects.len() == 1));
         assert!(matches!(&slides[1].content, SlideContent::Design { design, step: 1, .. } if design.objects.len() == 2));
         assert_eq!((slides[1].notes.as_str(), slides[2].notes.as_str()), ("Pray first", ""));
+    }
+
+    #[test]
+    fn a_slides_own_time_runs_once_it_is_fully_built() {
+        let t = |s: &str, build| Obj { build, ..Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0)) };
+        let mut built = Design { objects: vec![t("title", 0), t("point", 1)], advance_ms: Some(5000), ..Default::default() };
+        built.upgrade_builds();
+        let plain = Design { advance_ms: Some(2500), ..Default::default() };
+        let slides = crate::slides::design_slides(&[built, plain, Design::default()]);
+        assert_eq!(slides.iter().map(|s| s.advance_ms).collect::<Vec<_>>(), [None, Some(5000), Some(2500), None]);
+    }
+
+    #[test]
+    fn a_slides_time_is_saved_only_when_it_has_one_and_kept_under_an_hour() {
+        let json = serde_json::to_value(Design::default()).unwrap();
+        assert!(json.get("advance_ms").is_none(), "{json}");
+        let d: Design = serde_json::from_str(r#"{"advance_ms":5000}"#).unwrap();
+        assert_eq!(d.advance_ms, Some(5000));
+        assert_eq!(serde_json::to_value(&d).unwrap()["advance_ms"], 5000);
+        let mut long = Design { advance_ms: Some(u32::MAX), ..Default::default() };
+        assert!(long.sanitise());
+        assert_eq!(long.advance_ms, Some(crate::model::ADVANCE_MAX_MS));
     }
 }

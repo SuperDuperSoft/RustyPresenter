@@ -194,7 +194,7 @@ fn slide<R: Read + Seek>(io: &mut Io<R>, geo: &Geo, part: &str, xml: &str, pres_
     let transition = super::transitions::slide_transition(&sld).unwrap_or_default();
     let anims = cv.anims(sld.root_element(), &made);
     let lost = made.lost + made.objs.len().saturating_sub(MAX_OBJECTS);
-    let mut d = Design { objects: made.objs, transition, notes: String::new(), anims };
+    let mut d = Design { objects: made.objs, transition, notes: String::new(), anims, advance_ms: super::transitions::slide_advance(&sld) };
     d.sanitise();
     Some((d, lost))
 }
