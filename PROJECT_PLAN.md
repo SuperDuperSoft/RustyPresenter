@@ -2058,3 +2058,33 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
   go-live tests, which passed run again alone, one at a time (10 of 10). The real "Sometimes By Step" sample test
   (`RP_CHORD_SAMPLE`, `--ignored`) passes with whole words. `i18n_catalogs`, `cleanup` and `words` pass. The 58 new
   texts are in all 13 languages (machine-drafted like the rest; they need a native speaker's look).
+
+### December 3, 2026 — Review leftovers B48, B76, B80, S32 (branch `review-leftovers`)
+
+Four findings the 2026-11-30 review left open.
+- **B48, Audience screen in a window:** where the audience screen showed before was already saved
+  (`ScreenSetup::audience_before_window`, `screens/room_window`). Now a normal start also puts it back
+  (`ScreenSetup::put_back_audience`, called from `ui::screens::start_windows`), so a service never starts with the
+  audience screen in a window because someone quit while it was ticked. After a crash what was open comes back as
+  before, and unticking still puts the projector back.
+- **B76, data.json missing but backups there:** the question was already in (`startup::offer_backup_for_missing_data`).
+  On No (or with nobody to ask) the operator is now told the backups are kept in Settings → Backups.
+- **B80, timers on a steady clock:** `timers::Now` carries the computer's clock and a steady one (`steady_now`: the
+  clock at first use moved on by `Instant`). Countdowns of a length, count-ups, pause, auto-advance and a message's
+  auto-hide count on the steady one; countdowns to a time of day, the calendar and the music volume save keep the
+  computer's clock. Nothing saved changed (timer runs are memory only). On Mac and Linux `steady_now` is still the
+  computer's clock, because their steady counter stops while the computer sleeps.
+- **S32, stream secrets:** a custom stream address (`Destination::url`) and YouTube's captions address are sealed with
+  Windows' own protection for the signed-in user (DPAPI, `stream::secret`) when `data.json` or a backup is written
+  (`"sealed:"` and hex). In memory, in Settings and between the app's own parts they stay as typed. An older
+  `data.json` with them as typed loads and is sealed at once. Data copied to another computer loads with those
+  addresses empty and the operator is told to type them again (start-up and Settings → Backups → Restore). Mac and
+  Linux still write them as typed (no sealing there without asking for a password). Backups made before this change
+  still hold them as typed until they age out.
+- **Tests:** `ui::screens::a_start_puts_the_audience_screen_back_on_its_projector`, the existing room-window tests,
+  `startup::missing_data_offers_the_newest_backup` (No now says where the backups are, and is asked once),
+  `timers::a_clock_put_right_shifts_only_countdowns_to_a_time`, `timers::the_steady_clock_moves_on_like_the_computers`,
+  `automation::actions_tests::a_clock_jump_does_not_hide_a_message_or_end_a_countdown_early`, `stream::secret::tests`
+  and `store::stream_secrets_are_sealed_in_the_saved_data`.
+- **Not verified by a person:** a real quit and restart with a projector; a real Windows time correction during a
+  countdown; a data folder really copied to a second computer or another Windows user.
