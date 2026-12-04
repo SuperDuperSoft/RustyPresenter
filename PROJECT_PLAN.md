@@ -2088,7 +2088,7 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
   PowerPoint and a Bible passage; a pick is let go on the next item; the phone's stage JSON matches),
   `ui::dialogs::stage_layouts` (the top bar menu, Settings' three lists shown only under Automatic),
   `automation::actions` (the follow-the-slides macro step). Run: `stage`, `automation::actions`, `settings_window`
-  filters, 252 passed.
+  filters, 252 passed; `model`, `settings`, `automation`, `app` filters, 591 passed. The whole suite was not run here.
 - **Not verified by a person:** the Settings → Stage screen lists and the top bar menu's new line on a real screen,
   the stage window and a phone switching layouts during a real service, and the move to Automatic on a real
   `data.json`.
