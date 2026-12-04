@@ -683,6 +683,14 @@ msgstr "Klicken Sie auf ein Objekt, um es zu ändern. Umschalt+Klick wählt mehr
 msgid "Transition"
 msgstr "Übergang"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "Automatisch weiter nach (s)"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "Aus"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "Für alle Folien"
@@ -1336,7 +1344,7 @@ msgstr "Nebeneinander"
 msgid "Top and bottom"
 msgstr "Untereinander"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "Automatisch"
 
@@ -1439,14 +1447,6 @@ msgstr "Wie jede Folie auf den Bildschirm kommt. „Normal“ nutzt die übliche
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "Für alle Folien"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "Automatisch weiter nach (s)"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "Aus"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "Bühnenlayout"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "Was der Bühnenbildschirm zeigt. Unter Fenster → Bühnenlayouts… erstellen Sie eigene."
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "Was der Bühnenbildschirm zeigt. „Automatisch“ wählt ein Layout passend zu dem, was live ist. Unter Fenster → Bühnenlayouts… erstellen Sie eigene."
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "„Automatisch“ wählt das Layout passend zu dem, was live ist:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "Bei Liedern"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "Bei Präsentationen und Notizen"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "Bei allem anderen"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "Der Bühnenbildschirm auf Handys und Tablets: Einstellungen → Fernbedi
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "Eine vollständige Sicherung (Lieder, Gottesdienste, Einstellungen und alle Videos, Bilder und Folien) wird bei jedem Start von RustyPresenter und einmal täglich erstellt, wenn sich seit der letzten etwas geändert hat. Alle Sicherungen der letzten zwei Tage bleiben erhalten, danach eine pro Tag für zwei Wochen und eine pro Woche für acht Wochen, in"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "Ziehen Sie einen Kasten, um ihn zu verschieben, oder eine Ecke, um die Größe zu ändern. Pfeiltasten verschieben schrittweise. Alt gedrückt halten für freies Verschieben."
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "Bühnenlayout wählen"
+msgid "Choose the stage layout for the item on screen"
+msgstr "Bühnenlayout für das Element auf dem Bildschirm wählen"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "Ein hier gewähltes Layout gilt, bis das nächste Element live geht."
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "Der Saalbildschirm wurde neu gestartet."
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "Die Liste der gekoppelten Telefone konnte nicht gespeichert werden: {reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7720,7 +7740,7 @@ msgstr "Ein anderes Handy schickt schon Ton an den Stream. Beenden Sie es zuerst
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "Der Computer ist beschäftigt. Versuchen Sie es gleich noch einmal."
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8259,6 +8279,10 @@ msgstr ""
 "Mit dieser Sicherung starten? Wählen Sie Nein, um mit einer leeren Bibliothek zu starten; die Sicherung bleibt erhalten."
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "Mit einer leeren Bibliothek gestartet. Ihre Sicherungen finden Sie unter Einstellungen → Sicherungen."
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "Mit der Sicherung vom {when} gestartet."
 
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "Mit der Sicherung vom {when} gestartet. Die Datei, die nicht gelesen werden konnte, wird als {name} aufbewahrt."
 
 #: src/startup.rs
 msgid ""
@@ -8290,7 +8314,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "Die automatische Sicherung konnte nicht erstellt werden: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8302,7 +8326,7 @@ msgstr "{path} kann nicht gelesen werden: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "Ihre gespeicherten Daten unter {path} stammen aus einer älteren Version und wurden nicht auf diese umgestellt, weil vorher keine Kopie davon angelegt werden konnte ({reason}). Es wurde nichts geändert."
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8996,6 +9020,10 @@ msgstr "Bildschirm + Kamera"
 msgid "Your scene"
 msgstr "Ihre Szene"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "Einige Livestream-Adressen wurden auf einem anderen Computer gespeichert und können hier nicht gelesen werden. Geben Sie sie unter Einstellungen → Livestream erneut ein."
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "Eigene (wie unten eingestellt)"
@@ -9375,10 +9403,6 @@ msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those ti
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "„{name}“ läuft, wenn {n} Timer null erreicht. Trotzdem löschen? Dieser Timer tut dann bei null nichts."
 msgstr[1] "„{name}“ läuft, wenn {n} Timer null erreichen. Trotzdem löschen? Diese Timer tun dann bei null nichts."
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "Das Bühnenlayout kann den Folien noch nicht folgen."
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11912,8 +11936,8 @@ msgstr[0] "{n} Makro"
 msgstr[1] "{n} Makros"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "Elemente und Standard nutzen dann „Klassisch“"
+msgid "Items and the default will use Automatic"
+msgstr "Elemente und Standard nutzen dann „Automatisch“"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11924,8 +11948,12 @@ msgid "Those items will use the stage default"
 msgstr "Diese Elemente nutzen dann den Bühnenstandard"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "Der Standard nutzt dann „Klassisch“"
+msgid "The default will use Automatic"
+msgstr "Der Standard nutzt dann „Automatisch“"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "„Automatisch“ nutzt dort dann sein übliches Layout"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11970,6 +11998,18 @@ msgstr "Bühnenlayouts gespeichert."
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "Die Bühne zeigt „{name}“."
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "Automatisch · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "Üblich · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "Die Bühne zeigt „{name}“ bis zum nächsten Element."
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14262,6 +14302,21 @@ msgstr "yt-dlp hat kein Video gespeichert"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "keine Mediendatei"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "Was der Bühnenbildschirm zeigt. Unter Fenster → Bühnenlayouts… erstellen Sie eigene."
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "Bühnenlayout wählen"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "Das Bühnenlayout kann den Folien noch nicht folgen."
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "Elemente und Standard nutzen dann „Klassisch“"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "Der Standard nutzt dann „Klassisch“"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "Nur .pptx- und .odp-Dateien können als bearbeitbare Folien übernommen werden. Fügen Sie die Datei stattdessen als Bilder hinzu."

@@ -683,6 +683,14 @@ msgstr "개체를 클릭하면 바꿀 수 있어요. Shift+클릭으로 여러 �
 msgid "Transition"
 msgstr "전환"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "자동으로 넘기기 (초)"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "끔"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "모든 슬라이드에 사용"
@@ -1336,7 +1344,7 @@ msgstr "좌우로"
 msgid "Top and bottom"
 msgstr "위아래로"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "자동"
 
@@ -1439,14 +1447,6 @@ msgstr "각 슬라이드가 화면에 나타나는 방식이에요. 보통은 �
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "모든 슬라이드에 사용"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "자동으로 넘기기 (초)"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "끔"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "무대 레이아웃"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "무대 화면에 표시할 내용이에요. 창 → 무대 레이아웃…에서 직접 만들 수 있어요."
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "무대 화면에 표시할 내용이에요. 자동은 지금 송출 중인 것에 맞는 레이아웃을 골라요. 창 → 무대 레이아웃…에서 직접 만들 수 있어요."
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "자동은 지금 송출 중인 것에 맞는 레이아웃을 골라요:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "찬양일 때"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "슬라이드와 노트일 때"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "그 밖의 모든 것"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "휴대폰과 태블릿의 무대 화면: 설정 → 리모컨과 네트�
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "RustyPresenter가 시작될 때마다, 그리고 하루에 한 번, 지난번 이후 바뀐 것이 있으면 전체 백업(찬양, 예배, 설정, 모든 동영상·사진·슬라이드)이 만들어져요. 최근 이틀 동안의 백업은 모두 보관하고, 그 뒤로 2주 동안은 하루에 하나, 8주 동안은 일주일에 하나씩 보관해요. 보관 위치:"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "상자를 끌어서 옮기고, 모서리를 끌어서 크기를 바꾸세요. 화살표 키로 조금씩 움직일 수 있어요. Alt를 누르고 있으면 자유롭게 움직여요."
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "무대 레이아웃 선택"
+msgid "Choose the stage layout for the item on screen"
+msgstr "화면에 나온 항목의 무대 레이아웃 선택"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "여기서 고른 레이아웃은 다음 항목이 송출될 때까지 사용돼요."
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "예배당 화면이 다시 시작되었어요."
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "연결된 휴대폰 목록을 저장하지 못했어요: {reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7716,7 +7736,7 @@ msgstr "다른 휴대폰이 이미 방송에 소리를 보내고 있어요. 먼�
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "컴퓨터가 바빠요. 잠시 후에 다시 해 보세요."
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8248,6 +8268,10 @@ msgstr ""
 "그 백업으로 시작할까요? 빈 라이브러리로 시작하려면 아니요를 고르세요. 백업은 그대로 보관돼요."
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "빈 라이브러리로 시작했어요. 백업은 설정 → 백업에 보관되어 있어요."
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "{when}에 만든 백업으로 시작했어요."
 
@@ -8268,7 +8292,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "{when}에 만든 백업으로 시작했어요. 읽을 수 없었던 파일은 {name}(으)로 보관해 두었어요."
 
 #: src/startup.rs
 msgid ""
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "자동 백업을 만들지 못했어요: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8291,7 +8315,7 @@ msgstr "{path}을(를) 읽을 수 없어요: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "{path}에 저장된 데이터는 이전 버전의 것이라 이 버전에 맞게 바꿔야 하지만, 먼저 사본을 보관할 수 없어서({reason}) 바꾸지 않았어요. 아무것도 변경되지 않았어요."
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8985,6 +9009,10 @@ msgstr "화면 + 카메라"
 msgid "Your scene"
 msgstr "내 장면"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "일부 라이브 방송 주소는 다른 컴퓨터에서 저장되어 여기서 읽을 수 없어요. 설정 → 라이브 방송에서 다시 입력하세요."
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "사용자 지정(아래 설정대로)"
@@ -9360,10 +9388,6 @@ msgstr[0] "“{name}”을(를) 매크로 {n}개에서 사용하고 있어요. �
 msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those timers will do nothing at zero."
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "타이머 {n}개가 0이 되면 “{name}”이(가) 실행돼요. 그래도 삭제할까요? 해당 타이머는 0이 되어도 아무것도 하지 않아요."
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "무대 레이아웃이 아직 슬라이드를 따라갈 수 없어요."
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11874,8 +11898,8 @@ msgid_plural "{n} macros"
 msgstr[0] "매크로 {n}개"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "항목과 기본값은 클래식을 사용하게 돼요"
+msgid "Items and the default will use Automatic"
+msgstr "항목과 기본값은 자동을 사용하게 돼요"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11886,8 +11910,12 @@ msgid "Those items will use the stage default"
 msgstr "그 항목들은 무대 기본값을 사용하게 돼요"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "기본값은 클래식을 사용하게 돼요"
+msgid "The default will use Automatic"
+msgstr "기본값은 자동을 사용하게 돼요"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "자동은 그곳에서 평소 레이아웃을 사용하게 돼요"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11932,6 +11960,18 @@ msgstr "무대 레이아웃을 저장했어요."
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "무대에 “{name}”이(가) 표시되고 있어요."
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "자동 · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "평소 · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "다음 항목까지 무대에 “{name}”이(가) 표시돼요."
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14211,6 +14251,21 @@ msgstr "yt-dlp가 동영상을 저장하지 않았어요"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "미디어 파일 아님"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "무대 화면에 표시할 내용이에요. 창 → 무대 레이아웃…에서 직접 만들 수 있어요."
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "무대 레이아웃 선택"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "무대 레이아웃이 아직 슬라이드를 따라갈 수 없어요."
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "항목과 기본값은 클래식을 사용하게 돼요"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "기본값은 클래식을 사용하게 돼요"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr ".pptx 및 .odp 파일만 편집 가능한 슬라이드로 가져올 수 있어요. 대신 사진으로 추가하세요."

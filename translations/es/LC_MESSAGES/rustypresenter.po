@@ -683,6 +683,14 @@ msgstr "Haz clic en un objeto para cambiarlo. Mayús+clic elige más de uno."
 msgid "Transition"
 msgstr "Transición"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "Avanzar solo tras (s)"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "Desactivado"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "Usar en todas"
@@ -1336,7 +1344,7 @@ msgstr "Lado a lado"
 msgid "Top and bottom"
 msgstr "Arriba y abajo"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "Automático"
 
@@ -1439,14 +1447,6 @@ msgstr "Cómo aparece cada diapositiva en pantalla. Normal usa el fundido habitu
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "Usar en todas las diapositivas"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "Avanzar solo tras (s)"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "Desactivado"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "Diseño de escenario"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "Lo que muestra la pantalla del escenario. Crea el tuyo en Ventana → Diseños de escenario…"
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "Lo que muestra la pantalla del escenario. Automático elige un diseño según lo que está en vivo. Crea el tuyo en Ventana → Diseños de escenario…"
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "Automático elige el diseño según lo que está en vivo:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "Para canciones"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "Para presentaciones y notas"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "Para todo lo demás"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "Arrastra un cuadro para moverlo; arrastra una esquina para cambiar su tamaño. Las flechas lo desplazan un poco. Mantén presionada Alt para moverlo libremente."
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "Elegir el diseño de escenario"
+msgid "Choose the stage layout for the item on screen"
+msgstr "Elegir el diseño de escenario para el elemento en pantalla"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "Un diseño elegido aquí se usa hasta que el siguiente elemento pase a vivo."
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -8259,6 +8279,10 @@ msgstr ""
 "¿Empezar desde esa copia de seguridad? Elige No para empezar con una biblioteca vacía; la copia de seguridad se conserva."
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "Se inició con una biblioteca vacía. Tus copias de seguridad están en Configuración → Copias de seguridad."
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "Se empezó desde la copia de seguridad hecha {when}."
 
@@ -9006,6 +9030,10 @@ msgstr "Pantalla + cámara"
 msgid "Your scene"
 msgstr "Tu escena"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "Algunas direcciones de transmisión en vivo se guardaron en otra computadora y no se pueden leer aquí. Escríbelas de nuevo en Configuración → Transmisión en vivo."
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "Personalizado (como se ajusta abajo)"
@@ -9385,10 +9413,6 @@ msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those ti
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "“{name}” se ejecuta cuando {n} temporizador llega a cero. ¿Eliminarlo de todos modos? Ese temporizador no hará nada al llegar a cero."
 msgstr[1] "“{name}” se ejecuta cuando {n} temporizadores llegan a cero. ¿Eliminarlo de todos modos? Esos temporizadores no harán nada al llegar a cero."
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "El diseño de escenario todavía no puede seguir las diapositivas."
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11922,8 +11946,8 @@ msgstr[0] "{n} macro"
 msgstr[1] "{n} macros"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "Los elementos y el predeterminado usarán Clásico"
+msgid "Items and the default will use Automatic"
+msgstr "Los elementos y el predeterminado usarán Automático"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11934,8 +11958,12 @@ msgid "Those items will use the stage default"
 msgstr "Esos elementos usarán el predeterminado del escenario"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "El predeterminado usará Clásico"
+msgid "The default will use Automatic"
+msgstr "El predeterminado usará Automático"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "Automático usará allí su diseño habitual"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11980,6 +12008,18 @@ msgstr "Diseños de escenario guardados."
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "El escenario muestra “{name}”."
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "Automático · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "Habitual · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "El escenario muestra “{name}” hasta el siguiente elemento."
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14272,6 +14312,21 @@ msgstr "yt-dlp no guardó ningún video"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "no es un archivo multimedia"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "Lo que muestra la pantalla del escenario. Crea el tuyo en Ventana → Diseños de escenario…"
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "Elegir el diseño de escenario"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "El diseño de escenario todavía no puede seguir las diapositivas."
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "Los elementos y el predeterminado usarán Clásico"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "El predeterminado usará Clásico"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "Solo los archivos .pptx y .odp pueden entrar como diapositivas editables. Agrégalo como imágenes."

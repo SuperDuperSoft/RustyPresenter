@@ -683,6 +683,14 @@ msgstr "点击对象即可更改。按住 Shift 点击可多选。"
 msgid "Transition"
 msgstr "切换效果"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "自动翻页间隔（秒）"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "关"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "用于所有幻灯片"
@@ -1336,7 +1344,7 @@ msgstr "左右并排"
 msgid "Top and bottom"
 msgstr "上下排列"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "自动"
 
@@ -1439,14 +1447,6 @@ msgstr "每张幻灯片如何出现在屏幕上。“正常”使用常规的淡
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "用于所有幻灯片"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "自动翻页间隔（秒）"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "关"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "舞台布局"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "舞台屏幕显示的内容。用“窗口 → 舞台布局…”可以自己制作。"
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "舞台屏幕显示的内容。“自动”会根据正在直播的内容选择布局。用“窗口 → 舞台布局…”可以自己制作。"
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "“自动”会根据正在直播的内容选择布局："
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "诗歌"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "幻灯片和备注"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "其他所有内容"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "手机和平板上的舞台屏幕：设置 → 遥控器和网络"
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "每次启动 RustyPresenter 时以及每天一次，如果自上次备份后有改动，都会进行完整备份（诗歌、聚会、设置以及所有视频、图片和幻灯片）。最近两天的备份全部保留，之后两周内每天保留一份，八周内每周保留一份，保存在"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "拖动方框可移动；拖动角可调整大小。方向键可微调。按住 Alt 可自由移动。"
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "选择舞台布局"
+msgid "Choose the stage layout for the item on screen"
+msgstr "为屏幕上的项目选择舞台布局"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "在这里选择的布局会一直使用，直到下一个项目开始直播。"
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "会众屏幕已重新启动。"
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "无法保存已配对手机的列表：{reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7716,7 +7736,7 @@ msgstr "已有另一部手机在向直播发送声音。请先在那部手机上
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "电脑正忙。请稍后再试。"
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8248,6 +8268,10 @@ msgstr ""
 "要从这份备份开始吗？选择“否”将以空的资料库开始；备份会保留。"
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "已从空资料库开始。你的备份保存在“设置 → 备份”中。"
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "已从 {when} 的备份开始。"
 
@@ -8268,7 +8292,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "已从 {when} 的备份开始。无法读取的文件已保存为 {name}。"
 
 #: src/startup.rs
 msgid ""
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "无法进行自动备份：{reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8291,7 +8315,7 @@ msgstr "无法读取 {path}：{reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "{path} 中保存的数据来自旧版本，由于无法先保留一份副本（{reason}），没有升级到此版本。没有做任何更改。"
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8985,6 +9009,10 @@ msgstr "屏幕 + 摄像头"
 msgid "Your scene"
 msgstr "我的场景"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "部分直播地址是在另一台电脑上保存的，在这里无法读取。请在“设置 → 直播”中重新输入。"
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "自定义（按下方设置）"
@@ -9360,10 +9388,6 @@ msgstr[0] "“{name}”被 {n} 个宏使用。仍要删除吗？这些步骤将�
 msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those timers will do nothing at zero."
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "“{name}”会在 {n} 个计时器到零时运行。仍要删除吗？这些计时器到零时将不执行任何操作。"
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "舞台布局暂时还不能跟随幻灯片切换。"
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11874,8 +11898,8 @@ msgid_plural "{n} macros"
 msgstr[0] "{n} 个宏"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "项目和默认布局将使用“经典”"
+msgid "Items and the default will use Automatic"
+msgstr "项目和默认布局将使用“自动”"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11886,8 +11910,12 @@ msgid "Those items will use the stage default"
 msgstr "这些项目将使用舞台默认布局"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "默认布局将使用“经典”"
+msgid "The default will use Automatic"
+msgstr "默认布局将使用“自动”"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "“自动”在那里将使用它的常用布局"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11932,6 +11960,18 @@ msgstr "舞台布局已保存。"
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "舞台显示“{name}”。"
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "自动 · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "常用 · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "舞台显示“{name}”，直到下一个项目。"
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14211,6 +14251,21 @@ msgstr "yt-dlp 没有保存视频"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "不是媒体文件"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "舞台屏幕显示的内容。用“窗口 → 舞台布局…”可以自己制作。"
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "选择舞台布局"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "舞台布局暂时还不能跟随幻灯片切换。"
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "项目和默认布局将使用“经典”"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "默认布局将使用“经典”"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "只有 .pptx 和 .odp 文件可以作为可编辑幻灯片导入。请改为以图片方式添加。"

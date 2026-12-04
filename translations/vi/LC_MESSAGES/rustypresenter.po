@@ -683,6 +683,14 @@ msgstr "Bấm vào một đối tượng để thay đổi. Shift+bấm để ch
 msgid "Transition"
 msgstr "Chuyển cảnh"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "Tự chuyển sau (giây)"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "Tắt"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "Dùng cho mọi trang"
@@ -1336,7 +1344,7 @@ msgstr "Cạnh nhau"
 msgid "Top and bottom"
 msgstr "Trên và dưới"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "Tự động"
 
@@ -1439,14 +1447,6 @@ msgstr "Cách mỗi trang chiếu xuất hiện trên màn hình. Bình thườn
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "Dùng cho mọi trang"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "Tự chuyển sau (giây)"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "Tắt"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "Bố cục sân khấu"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "Những gì màn hình sân khấu hiển thị. Cửa sổ → Bố cục sân khấu… để tự tạo."
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "Những gì màn hình sân khấu hiển thị. Tự động chọn bố cục theo nội dung đang trình chiếu. Cửa sổ → Bố cục sân khấu… để tự tạo."
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "Tự động chọn bố cục theo nội dung đang trình chiếu:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "Cho bài hát"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "Cho bản trình chiếu và ghi chú"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "Cho mọi thứ khác"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "Màn hình sân khấu trên điện thoại và máy tính bảng: Cài
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "Bản sao lưu đầy đủ (bài hát, buổi lễ, cài đặt và mọi video, hình ảnh, trang chiếu) được tạo mỗi lần RustyPresenter khởi động và mỗi ngày một lần, khi có thay đổi kể từ bản trước. Mọi bản sao lưu trong hai ngày gần nhất đều được giữ, sau đó mỗi ngày một bản trong hai tuần và mỗi tuần một bản trong tám tuần, trong"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "Kéo ô để di chuyển; kéo góc để đổi cỡ. Phím mũi tên để nhích. Giữ Alt để di chuyển tự do."
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "Chọn bố cục sân khấu"
+msgid "Choose the stage layout for the item on screen"
+msgstr "Chọn bố cục sân khấu cho mục đang trên màn hình"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "Bố cục chọn ở đây được dùng cho đến khi mục tiếp theo được trình chiếu."
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "Màn hình hội trường đã khởi động lại."
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "Không thể lưu danh sách điện thoại đã ghép nối: {reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7716,7 +7736,7 @@ msgstr "Một điện thoại khác đang gửi âm thanh vào luồng phát. H�
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "Máy tính đang bận. Hãy thử lại sau giây lát."
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8248,6 +8268,10 @@ msgstr ""
 "Bắt đầu từ bản sao lưu đó? Chọn Không để bắt đầu với thư viện trống; bản sao lưu vẫn được giữ."
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "Đã bắt đầu với thư viện trống. Các bản sao lưu của bạn được giữ trong Cài đặt → Sao lưu."
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "Đã bắt đầu từ bản sao lưu tạo lúc {when}."
 
@@ -8268,7 +8292,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "Đã bắt đầu từ bản sao lưu tạo lúc {when}. Tệp không đọc được đã được giữ lại với tên {name}."
 
 #: src/startup.rs
 msgid ""
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "Không thể tạo bản sao lưu tự động: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8291,7 +8315,7 @@ msgstr "Không đọc được {path}: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "Dữ liệu đã lưu của bạn tại {path} thuộc phiên bản cũ hơn và chưa được chuyển sang phiên bản này, vì không thể giữ một bản sao trước ({reason}). Không có gì bị thay đổi."
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8985,6 +9009,10 @@ msgstr "Màn hình + camera"
 msgid "Your scene"
 msgstr "Cảnh của bạn"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "Một số địa chỉ phát trực tiếp đã được lưu trên máy tính khác và không đọc được ở đây. Hãy nhập lại trong Cài đặt → Phát trực tiếp."
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "Tùy chỉnh (như cài đặt bên dưới)"
@@ -9360,10 +9388,6 @@ msgstr[0] "“{name}” đang được dùng bởi {n} macro. Vẫn xóa? Các b
 msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those timers will do nothing at zero."
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "“{name}” chạy khi {n} bộ hẹn giờ về 0. Vẫn xóa? Các bộ hẹn giờ đó sẽ không làm gì khi về 0."
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "Bố cục sân khấu chưa thể theo trang chiếu."
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11874,8 +11898,8 @@ msgid_plural "{n} macros"
 msgstr[0] "{n} macro"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "Các mục và mặc định sẽ dùng Cổ điển"
+msgid "Items and the default will use Automatic"
+msgstr "Các mục và mặc định sẽ dùng Tự động"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11886,8 +11910,12 @@ msgid "Those items will use the stage default"
 msgstr "Các mục đó sẽ dùng mặc định sân khấu"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "Mặc định sẽ dùng Cổ điển"
+msgid "The default will use Automatic"
+msgstr "Mặc định sẽ dùng Tự động"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "Tự động sẽ dùng bố cục thường dùng của nó ở đó"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11932,6 +11960,18 @@ msgstr "Đã lưu bố cục sân khấu."
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "Sân khấu đang hiện “{name}”."
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "Tự động · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "Thường dùng · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "Sân khấu hiện “{name}” cho đến mục tiếp theo."
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14211,6 +14251,21 @@ msgstr "yt-dlp không lưu được video nào"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "không phải tệp đa phương tiện"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "Những gì màn hình sân khấu hiển thị. Cửa sổ → Bố cục sân khấu… để tự tạo."
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "Chọn bố cục sân khấu"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "Bố cục sân khấu chưa thể theo trang chiếu."
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "Các mục và mặc định sẽ dùng Cổ điển"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "Mặc định sẽ dùng Cổ điển"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "Chỉ tệp .pptx và .odp mới nhập được dưới dạng trang chiếu chỉnh sửa được. Hãy thêm dưới dạng hình ảnh."

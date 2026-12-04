@@ -683,6 +683,14 @@ msgstr "オブジェクトをクリックして変更します。Shift+クリッ
 msgid "Transition"
 msgstr "トランジション"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "自動で進むまで（秒）"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "オフ"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "すべてのスライドに適用"
@@ -1336,7 +1344,7 @@ msgstr "左右に並べる"
 msgid "Top and bottom"
 msgstr "上下に並べる"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "自動"
 
@@ -1439,14 +1447,6 @@ msgstr "各スライドの表示のしかたです。「標準」は通常のフ
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "すべてのスライドに適用"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "自動で進むまで（秒）"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "オフ"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "ステージレイアウト"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "ステージ画面に表示する内容。「ウィンドウ → ステージレイアウト…」で独自のものを作れます。"
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "ステージ画面に表示する内容。「自動」はライブ中の内容に合わせてレイアウトを選びます。「ウィンドウ → ステージレイアウト…」で独自のものを作れます。"
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "「自動」はライブ中の内容に合わせてレイアウトを選びます:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "曲のとき"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "スライドとノートのとき"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "それ以外のとき"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "スマホやタブレットのステージ画面: 設定 → リモコ�
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "RustyPresenter の起動時と1日1回、前回から変更があれば完全なバックアップ（曲、礼拝、設定、すべての動画・画像・スライド）が作成されます。直近2日間のバックアップはすべて、その後2週間は1日1件、8週間は1週間に1件が保存されます。保存場所:"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "ボックスをドラッグして移動、角をドラッグしてサイズ変更。矢印キーで微調整。Alt を押しながらで自由に移動します。"
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "ステージレイアウトを選択"
+msgid "Choose the stage layout for the item on screen"
+msgstr "画面に出ている項目のステージレイアウトを選択"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "ここで選んだレイアウトは、次の項目がライブになるまで使われます。"
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "会場画面が再起動しました。"
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "ペアリング済みの電話の一覧を保存できませんでした: {reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7716,7 +7736,7 @@ msgstr "別のスマートフォンがすでに配信に音を送っています
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "コンピューターが処理中です。少し待ってからもう一度お試しください。"
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8248,6 +8268,10 @@ msgstr ""
 "そのバックアップから始めますか？「いいえ」を選ぶと空のライブラリで始まります。バックアップはそのまま残ります。"
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "空のライブラリで始めました。バックアップは「設定 → バックアップ」にあります。"
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "{when} に作成されたバックアップから始めました。"
 
@@ -8268,7 +8292,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "{when} に作成されたバックアップから始めました。読み込めなかったファイルは {name} として保存してあります。"
 
 #: src/startup.rs
 msgid ""
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "自動バックアップを作成できませんでした: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8291,7 +8315,7 @@ msgstr "{path} を読み込めません: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "{path} の保存データは古いバージョンのもので、先にコピーを保存できなかったため（{reason}）、このバージョン用に更新しませんでした。何も変更されていません。"
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8985,6 +9009,10 @@ msgstr "画面＋カメラ"
 msgid "Your scene"
 msgstr "自分のシーン"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "一部のライブ配信アドレスは別のコンピューターで保存されたため、ここでは読み込めません。「設定 → ライブ配信」でもう一度入力してください。"
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "カスタム（下の設定どおり）"
@@ -9360,10 +9388,6 @@ msgstr[0] "「{name}」は {n} 個のマクロで使われています。それ�
 msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those timers will do nothing at zero."
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "「{name}」は {n} 個のタイマーがゼロになると実行されます。それでも削除しますか？それらのタイマーはゼロになっても何もしなくなります。"
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "ステージレイアウトはまだスライドに追従できません。"
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11874,8 +11898,8 @@ msgid_plural "{n} macros"
 msgstr[0] "マクロ {n} 個"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "項目と既定はクラシックを使います"
+msgid "Items and the default will use Automatic"
+msgstr "項目と既定は自動を使います"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11886,8 +11910,12 @@ msgid "Those items will use the stage default"
 msgstr "それらの項目はステージの既定を使います"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "既定はクラシックを使います"
+msgid "The default will use Automatic"
+msgstr "既定は自動を使います"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "そこでは自動がいつものレイアウトを使います"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11932,6 +11960,18 @@ msgstr "ステージレイアウトを保存しました。"
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "ステージに「{name}」を表示中です。"
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "自動 · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "通常 · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "次の項目まで、ステージに「{name}」を表示します。"
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14211,6 +14251,21 @@ msgstr "yt-dlp は動画を保存しませんでした"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "メディアファイルではありません"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "ステージ画面に表示する内容。「ウィンドウ → ステージレイアウト…」で独自のものを作れます。"
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "ステージレイアウトを選択"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "ステージレイアウトはまだスライドに追従できません。"
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "項目と既定はクラシックを使います"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "既定はクラシックを使います"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "編集可能なスライドとして取り込めるのは .pptx と .odp ファイルだけです。代わりに画像として追加してください。"

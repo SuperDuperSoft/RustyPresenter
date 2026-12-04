@@ -683,6 +683,14 @@ msgstr "Bofya kitu ili kukibadilisha. Shift+bofya huchagua zaidi ya kimoja."
 msgid "Transition"
 msgstr "Mpito"
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr "Songa yenyewe baada ya (s)"
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr "Imezimwa"
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr "Tumia kwa kila slaidi"
@@ -1336,7 +1344,7 @@ msgstr "Kando kwa kando"
 msgid "Top and bottom"
 msgstr "Juu na chini"
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr "Otomatiki"
 
@@ -1439,14 +1447,6 @@ msgstr "Jinsi kila slaidi inavyoingia kwenye skrini. Kawaida hutumia mfifio wa k
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
 msgstr "Tumia kwa slaidi zote"
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr "Songa yenyewe baada ya (s)"
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
-msgstr "Imezimwa"
 
 #: ui/dialogs/item-edit.slint
 msgid "Shows as"
@@ -2544,8 +2544,24 @@ msgid "Stage layout"
 msgstr "Mpangilio wa jukwaa"
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
-msgstr "Kile skrini ya jukwaa inaonyesha. Dirisha → Mipangilio ya jukwaa… hutengeneza yako mwenyewe."
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr "Kile skrini ya jukwaa inaonyesha. Otomatiki huchagua mpangilio kulingana na kilicho hewani. Dirisha → Mipangilio ya jukwaa… hutengeneza yako mwenyewe."
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr "Otomatiki huchagua mpangilio kulingana na kilicho hewani:"
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr "Kwa nyimbo"
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr "Kwa mawasilisho na maelezo"
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
+msgstr "Kwa kila kitu kingine"
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
 msgid "Stage layouts…"
@@ -2565,7 +2581,7 @@ msgstr "Skrini ya jukwaa kwenye simu na tableti: Mipangilio → Rimoti na mtanda
 
 #: ui/dialogs/settings-general.slint
 msgid "A full backup (songs, services, settings and every video, picture and slide) is made each time RustyPresenter starts and once a day, when something changed since the last one. Every backup of the last two days is kept, then one a day for two weeks and one a week for eight weeks, in"
-msgstr ""
+msgstr "Nakala kamili ya akiba (nyimbo, ibada, mipangilio na kila video, picha na slaidi) hutengenezwa kila RustyPresenter inapoanza na mara moja kwa siku, ikiwa kuna kilichobadilika tangu ya mwisho. Kila nakala ya siku mbili za mwisho huhifadhiwa, kisha moja kwa siku kwa wiki mbili na moja kwa wiki kwa wiki nane, katika"
 
 #: ui/dialogs/settings-general.slint
 msgid "Back up now"
@@ -4604,8 +4620,12 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr "Buruta kisanduku ili kukisogeza; buruta pembe ili kubadilisha ukubwa. Vitufe vya mishale husogeza kidogo. Shikilia Alt ili kusogeza kwa uhuru."
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
-msgstr "Chagua mpangilio wa jukwaa"
+msgid "Choose the stage layout for the item on screen"
+msgstr "Chagua mpangilio wa jukwaa kwa kipengele kilicho kwenye skrini"
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
+msgstr "Mpangilio uliochaguliwa hapa hutumika hadi kipengele kinachofuata kiwe hewani."
 
 #: ui/dialogs/stage-layouts.slint
 msgid "Edit stage layouts…"
@@ -6633,7 +6653,7 @@ msgstr "Skrini ya ukumbi imeanza upya."
 
 #: src/app.rs
 msgid "The list of paired phones could not be saved: {reason}"
-msgstr ""
+msgstr "Orodha ya simu zilizounganishwa haikuweza kuhifadhiwa: {reason}"
 
 #: src/app.rs src/platform/instance.rs
 msgid "RustyPresenter is still starting. Try again in a moment."
@@ -7720,7 +7740,7 @@ msgstr "Simu nyingine tayari inatuma sauti kwenye matangazo. Isimamishe huko kwa
 
 #: src/network/slide_pictures.rs
 msgid "The computer is busy. Try again in a moment."
-msgstr ""
+msgstr "Kompyuta ina shughuli. Jaribu tena baada ya muda mfupi."
 
 #: src/network/slide_pictures.rs src/server.rs
 msgid "Could not draw the slide."
@@ -8259,6 +8279,10 @@ msgstr ""
 "Uanze kutoka nakala hiyo ya akiba? Chagua Hapana ili kuanza na maktaba tupu; nakala ya akiba itahifadhiwa."
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr "Imeanza na maktaba tupu. Nakala zako za akiba zimehifadhiwa katika Mipangilio → Nakala za akiba."
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr "Imeanza kutoka nakala ya akiba iliyotengenezwa {when}."
 
@@ -8279,7 +8303,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "Started from the backup made {when}. The file that could not be read is kept as {name}."
-msgstr ""
+msgstr "Imeanza kutoka nakala ya akiba iliyotengenezwa {when}. Faili ambalo halikuweza kusomwa limehifadhiwa kama {name}."
 
 #: src/startup.rs
 msgid ""
@@ -8290,7 +8314,7 @@ msgstr ""
 
 #: src/startup.rs
 msgid "The automatic backup could not be made: {reason}"
-msgstr ""
+msgstr "Nakala ya akiba ya otomatiki haikuweza kutengenezwa: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} could not be read ({reason}). Nothing was overwritten. Restore a backup from the backups folder or move the file aside."
@@ -8302,7 +8326,7 @@ msgstr "Imeshindwa kusoma {path}: {reason}"
 
 #: src/store.rs
 msgid "Your saved data at {path} is from an older version and was not brought up to this one, because no copy of it could be kept first ({reason}). Nothing was changed."
-msgstr ""
+msgstr "Data yako iliyohifadhiwa katika {path} ni ya toleo la zamani na haikusasishwa kwa toleo hili, kwa sababu nakala yake haikuweza kuhifadhiwa kwanza ({reason}). Hakuna kilichobadilishwa."
 
 #: src/store.rs
 msgid "Unknown backup."
@@ -8996,6 +9020,10 @@ msgstr "Skrini + kamera"
 msgid "Your scene"
 msgstr "Tukio lako"
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr "Baadhi ya anwani za matangazo ya moja kwa moja zilihifadhiwa kwenye kompyuta nyingine na haziwezi kusomwa hapa. Ziandike tena katika Mipangilio → Matangazo ya moja kwa moja."
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr "Maalum (kama ilivyowekwa hapa chini)"
@@ -9375,10 +9403,6 @@ msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those ti
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] "“{name}” huendeshwa kipima muda {n} kikifika sifuri. Ifute hata hivyo? Kipima muda hicho hakitafanya kitu kikifika sifuri."
 msgstr[1] "“{name}” huendeshwa vipima muda {n} vikifika sifuri. Ifute hata hivyo? Vipima muda hivyo havitafanya kitu vikifika sifuri."
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr "Mpangilio wa jukwaa hauwezi kufuata slaidi bado."
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11912,8 +11936,8 @@ msgstr[0] "makro {n}"
 msgstr[1] "makro {n}"
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
-msgstr "Vipengele na chaguo-msingi vitatumia Asili"
+msgid "Items and the default will use Automatic"
+msgstr "Vipengele na chaguo-msingi vitatumia Otomatiki"
 
 #: src/strings/stage.rs
 msgid "That item will use the stage default"
@@ -11924,8 +11948,12 @@ msgid "Those items will use the stage default"
 msgstr "Vipengele hivyo vitatumia chaguo-msingi la jukwaa"
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
-msgstr "Chaguo-msingi litatumia Asili"
+msgid "The default will use Automatic"
+msgstr "Chaguo-msingi litatumia Otomatiki"
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
+msgstr "Otomatiki itatumia mpangilio wake wa kawaida hapo"
 
 #: src/strings/stage.rs
 msgid "the macro won't run until it is edited"
@@ -11970,6 +11998,18 @@ msgstr "Mipangilio ya jukwaa imehifadhiwa."
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
 msgstr "Jukwaa linaonyesha “{name}”."
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr "Otomatiki · {layout}"
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr "Kawaida · {layout}"
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
+msgstr "Jukwaa linaonyesha “{name}” hadi kipengele kinachofuata."
 
 #: src/strings/stage.rs
 msgid "Amazing grace, how sweet the sound"
@@ -14262,6 +14302,21 @@ msgstr "yt-dlp haikuhifadhi video"
 #: src/youtube/mod.rs
 msgid "not a media file"
 msgstr "si faili ya midia"
+
+#~ msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+#~ msgstr "Kile skrini ya jukwaa inaonyesha. Dirisha → Mipangilio ya jukwaa… hutengeneza yako mwenyewe."
+
+#~ msgid "Choose the stage layout"
+#~ msgstr "Chagua mpangilio wa jukwaa"
+
+#~ msgid "The stage layout can't follow the slides yet."
+#~ msgstr "Mpangilio wa jukwaa hauwezi kufuata slaidi bado."
+
+#~ msgid "Items and the default will use Classic"
+#~ msgstr "Vipengele na chaguo-msingi vitatumia Asili"
+
+#~ msgid "The default will use Classic"
+#~ msgstr "Chaguo-msingi litatumia Asili"
 
 #~ msgid "Only .pptx and .odp files can come in as editable slides. Add it as pictures instead."
 #~ msgstr "Faili za .pptx na .odp pekee ndizo zinaweza kuingia kama slaidi zinazoharirika. Badala yake iongeze kama picha."

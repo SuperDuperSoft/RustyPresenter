@@ -680,6 +680,14 @@ msgstr ""
 msgid "Transition"
 msgstr ""
 
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint
+msgid "Auto-advance after (s)"
+msgstr ""
+
+#: ui/dialogs/design-editor.slint ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
+msgid "Off"
+msgstr ""
+
 #: ui/dialogs/design-editor.slint
 msgid "Use on every slide"
 msgstr ""
@@ -1333,7 +1341,7 @@ msgstr ""
 msgid "Top and bottom"
 msgstr ""
 
-#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/ui/dialogs/automation.rs src/video/graphics.rs
+#: ui/dialogs/item-edit.slint ui/dialogs/settings-bible.slint ui/dialogs/settings-general.slint ui/dialogs/settings-stream.slint ui/dialogs/slide-breaks.slint ui/operator/record.slint src/strings/stage.rs src/ui/dialogs/automation.rs src/video/graphics.rs
 msgid "Automatic"
 msgstr ""
 
@@ -1435,14 +1443,6 @@ msgstr ""
 
 #: ui/dialogs/item-edit.slint
 msgid "Use for all slides"
-msgstr ""
-
-#: ui/dialogs/item-edit.slint
-msgid "Auto-advance after (s)"
-msgstr ""
-
-#: ui/dialogs/item-edit.slint ui/dialogs/overlays.slint ui/dialogs/settings-general.slint ui/dialogs/settings-sound.slint ui/dialogs/settings-themes.slint ui/operator/bible-box.slint src/stream/listen.rs src/strings/screens.rs src/ui/dialogs/automation.rs src/ui/dialogs/settings_record.rs
-msgid "Off"
 msgstr ""
 
 #: ui/dialogs/item-edit.slint
@@ -2541,7 +2541,23 @@ msgid "Stage layout"
 msgstr ""
 
 #: ui/dialogs/settings-general.slint src/ui/dialogs/settings_find.rs
-msgid "What the stage screen shows. Window → Stage layouts… makes your own."
+msgid "What the stage screen shows. Automatic picks a layout for what is live. Window → Stage layouts… makes your own."
+msgstr ""
+
+#: ui/dialogs/settings-general.slint
+msgid "Automatic picks the layout for what is live:"
+msgstr ""
+
+#: ui/dialogs/settings-general.slint
+msgid "For songs"
+msgstr ""
+
+#: ui/dialogs/settings-general.slint
+msgid "For slide decks and notes"
+msgstr ""
+
+#: ui/dialogs/settings-general.slint
+msgid "For everything else"
 msgstr ""
 
 #: ui/dialogs/settings-general.slint ui/operator.slint
@@ -4595,7 +4611,11 @@ msgid "Drag a box to move it; drag a corner to resize. Arrow keys nudge. Hold Al
 msgstr ""
 
 #: ui/dialogs/stage-layouts.slint
-msgid "Choose the stage layout"
+msgid "Choose the stage layout for the item on screen"
+msgstr ""
+
+#: ui/dialogs/stage-layouts.slint
+msgid "A layout picked here is used until the next item goes live."
 msgstr ""
 
 #: ui/dialogs/stage-layouts.slint
@@ -8247,6 +8267,10 @@ msgid ""
 msgstr ""
 
 #: src/startup.rs
+msgid "Started with an empty library. Your backups are kept in Settings → Backups."
+msgstr ""
+
+#: src/startup.rs
 msgid "Started from the backup made {when}."
 msgstr ""
 
@@ -8984,6 +9008,10 @@ msgstr ""
 msgid "Your scene"
 msgstr ""
 
+#: src/stream/secret.rs
+msgid "Some livestream addresses were saved on another computer and could not be read here. Type them again in Settings → Livestream."
+msgstr ""
+
 #: src/stream/sound_setup.rs
 msgid "Custom (as set below)"
 msgstr ""
@@ -9363,10 +9391,6 @@ msgid "“{name}” runs when {n} timer reaches zero. Delete it anyway? Those ti
 msgid_plural "“{name}” runs when {n} timers reach zero. Delete it anyway? Those timers will do nothing at zero."
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/strings/automation.rs
-msgid "The stage layout can't follow the slides yet."
-msgstr ""
 
 #: src/strings/automation.rs
 msgid "Screen views aren't available yet."
@@ -11898,7 +11922,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/strings/stage.rs
-msgid "Items and the default will use Classic"
+msgid "Items and the default will use Automatic"
 msgstr ""
 
 #: src/strings/stage.rs
@@ -11910,7 +11934,11 @@ msgid "Those items will use the stage default"
 msgstr ""
 
 #: src/strings/stage.rs
-msgid "The default will use Classic"
+msgid "The default will use Automatic"
+msgstr ""
+
+#: src/strings/stage.rs
+msgid "Automatic will use its usual layout there"
 msgstr ""
 
 #: src/strings/stage.rs
@@ -11955,6 +11983,18 @@ msgstr ""
 
 #: src/strings/stage.rs
 msgid "The stage shows “{name}”."
+msgstr ""
+
+#: src/strings/stage.rs
+msgid "Automatic · {layout}"
+msgstr ""
+
+#: src/strings/stage.rs
+msgid "Usual · {layout}"
+msgstr ""
+
+#: src/strings/stage.rs
+msgid "The stage shows “{name}” until the next item."
 msgstr ""
 
 #: src/strings/stage.rs
