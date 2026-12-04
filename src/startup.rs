@@ -296,6 +296,31 @@ mod tests {
         assert!(started.app.live().notice.as_deref().is_some_and(|n| n.starts_with("Started from the backup made")));
     }
 
+    /// S32: a backup holding a livestream address sealed on another computer is only listed when the operator
+    /// starts empty, so nothing says an address was lost; starting from it does say so.
+    #[test]
+    fn only_data_in_use_says_a_stream_address_was_lost() {
+        let root = test_dir();
+        let store = Store::open(root.clone()).unwrap();
+        let mut data = Data::default();
+        data.settings.record.stream.push(crate::stream::Destination { id: uuid::Uuid::new_v4(), service: crate::stream::Service::Custom, url: "srt://ingest.example.org:9000?streamid=abc".into(), ..Default::default() });
+        store.save(&data).unwrap();
+        let name = store.backup(&data).unwrap();
+        let backed = root.join("backups").join(&name).join("data.json");
+        let text = std::fs::read_to_string(&backed).unwrap();
+        let mine = if crate::stream::secret::can_seal() { crate::stream::secret::seal(&data.settings.record.stream[0].url) } else { data.settings.record.stream[0].url.clone() };
+        std::fs::write(&backed, text.replace(&mine, &format!("{}00ff00ff", crate::stream::secret::SEALED))).unwrap();
+        std::fs::remove_file(store.data_path()).unwrap();
+        let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
+        let empty = open_asking(listener(), root.clone(), 0, &|_| false).unwrap();
+        assert_eq!(empty.app.live().notice.as_deref(), Some("Started with an empty library. Your backups are kept in Settings → Backups."));
+        drop(empty);
+        std::fs::remove_file(store.data_path()).unwrap();
+        let restored = open_asking(listener(), root.clone(), 0, &|_| true).unwrap();
+        let notice = restored.app.live().notice.clone().unwrap_or_default();
+        assert!(notice.starts_with("Started from the backup made") && notice.ends_with(&crate::stream::secret::lost_note()), "{notice}");
+    }
+
     const XX: &str = "msgid \"\"\nmsgstr \"\"\n\"Language: xx\\n\"\n\nmsgid \"Sunday Service\"\nmsgstr \"Culto dominical\"\n";
 
     #[test]

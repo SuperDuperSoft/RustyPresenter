@@ -45,7 +45,7 @@ pub struct Prefs {
     /// YouTube Studio's "captions ingestion URL" (Stream settings → Closed captions → POST captions to URL); empty:
     /// none. It lets anyone add captions to the church's stream, so it is never shown in a log, and it is sealed in
     /// `data.json` and backups where the computer can (`super::secret`).
-    #[serde(skip_serializing_if = "String::is_empty", with = "crate::stream::secret")]
+    #[serde(skip_serializing_if = "crate::stream::secret::captions::skip", with = "crate::stream::secret::captions")]
     pub youtube: String,
     /// The microphone or line-in they listen to (a name as FFmpeg opens it); empty: the stream's own sound input.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -53,6 +53,9 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    /// Left out of the saved data: as they start, with no captions address sealed on another computer to keep.
+    pub fn skip(&self) -> bool { *self == Prefs::default() && crate::stream::secret::captions::skip("") }
+
     pub fn on_picture(&self) -> bool { self.on_picture.unwrap_or(true) }
     pub fn file(&self) -> bool { self.file.unwrap_or(true) }
 

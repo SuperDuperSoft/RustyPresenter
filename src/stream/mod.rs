@@ -110,6 +110,8 @@ impl Service {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Destination {
+    /// Also says whose `url` comes next, so one sealed on another computer is kept for it (`secret::slot`).
+    #[serde(with = "crate::stream::secret::slot")]
     pub id: Uuid,
     /// The operator's own name for it ("Church YouTube"); empty: the service's.
     pub name: String,

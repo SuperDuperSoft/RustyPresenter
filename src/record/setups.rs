@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Setup {
+    /// With `prefs`, keeps a stream address sealed on another computer apart from the main one (`stream::secret`).
+    #[serde(with = "crate::stream::secret::setup_name")]
     pub name: String,
+    #[serde(with = "crate::stream::secret::setup_prefs")]
     pub prefs: RecordPrefs,
 }
 

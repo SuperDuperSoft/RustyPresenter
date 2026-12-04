@@ -317,7 +317,7 @@ pub struct RecordPrefs {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stream_listen: String,
     /// Livestream: live captions and the website player (`stream::extras`).
-    #[serde(default, skip_serializing_if = "crate::stream::extras::Extras::is_default")]
+    #[serde(default, skip_serializing_if = "crate::stream::extras::Extras::skip")]
     pub extras: crate::stream::extras::Extras,
     /// Livestream → More settings (`advanced`): pictures a second, video format, sound, network, recording.
     #[serde(default, skip_serializing_if = "advanced::More::is_default")]

@@ -9,32 +9,178 @@
 //! asked to type them again (`reading`, `lost_note`). An older `data.json` with them as typed still opens; the next
 //! save seals them.
 //!
+//! A sealed address this computer cannot open is not thrown away: while it is still empty here, saving writes it
+//! back as it was (`loading`, `slot`), so a portable copy or a synced data folder used on two computers keeps the
+//! address the other computer saved. Typing an address here replaces it.
+//!
 //! macOS and Linux have no such sealing the app can use without asking for a password, so there they are still
 //! written as typed (as before).
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// What a sealed value starts with in the saved data.
 pub const SEALED: &str = "sealed:";
 
 thread_local! {
-    /// Set while this thread writes a file (`saving`).
-    static SAVING: Cell<bool> = const { Cell::new(false) };
+    /// Set while this thread writes a file (`saving`): the data folder it belongs to.
+    static SAVING: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Set while this thread reads the data a folder then uses (`loading`): the sealed values it could not open,
+    /// by slot.
+    static LOADING: RefCell<Option<HashMap<String, String>>> = const { RefCell::new(None) };
+    /// Set while this thread reads data only to look at it (`ignoring`): nothing is counted or kept.
+    static IGNORING: Cell<bool> = const { Cell::new(false) };
+    /// Whose address comes next (`slot`): its destination's id, or "captions", inside `SCOPE`.
+    static SLOT: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A saved livestream setup being written or read ("setup Wedding/"; `setup_prefs`), else empty: a setup holds
+    /// its own copy of the destinations and captions, under the same ids.
+    static SCOPE: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The name of the setup whose settings come next (`setup_name`).
+    static NEXT_SCOPE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Sealed values this thread could not open, and values it found as typed, since `reading` began.
     static LOST: Cell<u32> = const { Cell::new(0) };
     static PLAIN: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Runs `f`, which writes data to a file: the addresses in it are sealed where this computer can seal them.
-pub fn saving<R>(f: impl FnOnce() -> R) -> R {
+/// Runs `f`, which writes the data of the folder `root` to a file: the addresses in it are sealed where this
+/// computer can seal them, and one sealed elsewhere that is still empty here is written back as it was.
+pub fn saving<R>(root: &Path, f: impl FnOnce() -> R) -> R {
     /// Puts the flag back even when `f` panics, so nothing else on this thread is ever sealed by mistake.
+    struct Back(Option<PathBuf>);
+    impl Drop for Back {
+        fn drop(&mut self) { SAVING.with(|s| *s.borrow_mut() = self.0.take()) }
+    }
+    let _back = Back(SAVING.with(|s| s.borrow_mut().replace(root.to_path_buf())));
+    f()
+}
+
+/// Sealed addresses this computer could not open, by data folder and slot (`loading`).
+static ELSEWHERE: Mutex<Option<HashMap<(PathBuf, String), String>>> = Mutex::new(None);
+
+fn elsewhere<R>(f: impl FnOnce(&mut HashMap<(PathBuf, String), String>) -> R) -> R {
+    f(ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+/// Runs `f`, which reads the data the folder `root` uses from now on (a load or a restore). When it reads, the
+/// sealed addresses it could not open are kept for that folder in place of the ones kept before, so saving writes
+/// them back while they are still empty.
+pub fn loading<T, E>(root: &Path, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    struct Back(Option<HashMap<String, String>>);
+    impl Drop for Back {
+        fn drop(&mut self) { LOADING.with(|l| *l.borrow_mut() = self.0.take()) }
+    }
+    let back = Back(LOADING.with(|l| l.borrow_mut().replace(HashMap::new())));
+    let r = f();
+    let found = LOADING.with(|l| l.borrow_mut().take()).unwrap_or_default();
+    drop(back);
+    if r.is_ok() {
+        elsewhere(|all| {
+            all.retain(|(folder, _), _| folder != root);
+            all.extend(found.into_iter().map(|(slot, sealed)| ((root.to_path_buf(), slot), sealed)));
+        });
+    }
+    r
+}
+
+/// Runs `f`, which reads data only to look at it (a backup's song count): what it finds is neither counted for
+/// `reading` nor kept for saving.
+pub fn ignoring<R>(f: impl FnOnce() -> R) -> R {
     struct Back(bool);
     impl Drop for Back {
-        fn drop(&mut self) { SAVING.with(|s| s.set(self.0)) }
+        fn drop(&mut self) { IGNORING.with(|i| i.set(self.0)) }
     }
-    let _back = Back(SAVING.with(|s| s.replace(true)));
+    let _back = Back(IGNORING.with(|i| i.replace(true)));
     f()
+}
+
+fn scoped(slot: &str) -> String { SCOPE.with(|s| format!("{}{slot}", s.borrow())) }
+
+fn set_slot(slot: &str) { let slot = scoped(slot); SLOT.with(|s| *s.borrow_mut() = Some(slot)) }
+
+/// For `#[serde(with = "crate::stream::secret::setup_name")]` on a saved setup's name, written just before its
+/// settings (`setup_prefs`).
+pub mod setup_name {
+    pub fn serialize<S: serde::Serializer>(name: &str, s: S) -> Result<S::Ok, S::Error> {
+        super::NEXT_SCOPE.with(|n| *n.borrow_mut() = Some(name.to_string()));
+        s.serialize_str(name)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(d)?;
+        super::NEXT_SCOPE.with(|n| *n.borrow_mut() = Some(name.clone()));
+        Ok(name)
+    }
+}
+
+/// For `#[serde(with = "crate::stream::secret::setup_prefs")]` on a saved setup's settings: the addresses in them
+/// are kept apart from the main ones of the same destinations.
+pub mod setup_prefs {
+    struct Scoped(String);
+    impl Drop for Scoped {
+        fn drop(&mut self) { super::SCOPE.with(|s| *s.borrow_mut() = std::mem::take(&mut self.0)) }
+    }
+
+    fn enter() -> Scoped {
+        let name = super::NEXT_SCOPE.with(|n| n.borrow_mut().take()).unwrap_or_default();
+        Scoped(super::SCOPE.with(|s| {
+            let mut s = s.borrow_mut();
+            let outer = s.clone();
+            *s = format!("{outer}setup {name}/");
+            outer
+        }))
+    }
+
+    pub fn serialize<T: serde::Serialize, S: serde::Serializer>(v: &T, s: S) -> Result<S::Ok, S::Error> {
+        let _scope = enter();
+        v.serialize(s)
+    }
+
+    pub fn deserialize<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+        let _scope = enter();
+        T::deserialize(d)
+    }
+}
+
+/// For `#[serde(with = "crate::stream::secret::slot")]` on the id written just before an address: the address
+/// is kept under that id (`loading`).
+pub mod slot {
+    use uuid::Uuid;
+
+    pub fn serialize<S: serde::Serializer>(id: &Uuid, s: S) -> Result<S::Ok, S::Error> {
+        super::set_slot(&id.to_string());
+        serde::Serialize::serialize(id, s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
+        let id = <Uuid as serde::Deserialize>::deserialize(d)?;
+        super::set_slot(&id.to_string());
+        Ok(id)
+    }
+}
+
+/// For `#[serde(with = "crate::stream::secret::captions")]` on the captions address, which has its own slot.
+pub mod captions {
+    const SLOT: &str = "captions";
+
+    pub fn serialize<S: serde::Serializer>(v: &str, s: S) -> Result<S::Ok, S::Error> {
+        super::set_slot(SLOT);
+        super::serialize(v, s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        super::set_slot(SLOT);
+        super::deserialize(d)
+    }
+
+    /// For `skip_serializing_if`: an empty address is left out, unless one sealed elsewhere is written back.
+    pub fn skip(v: &str) -> bool { v.is_empty() && super::kept(&super::scoped(SLOT)).is_none() }
+}
+
+/// The sealed value kept for `slot` in the folder being saved, if any.
+fn kept(slot: &str) -> Option<String> {
+    let root = SAVING.with(|s| s.borrow().clone())?;
+    elsewhere(|all| all.get(&(root, slot.to_string())).cloned())
 }
 
 /// What `reading` found.
@@ -108,21 +254,39 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
-/// For `#[serde(with = "crate::stream::secret")]` on a `String` field.
+/// For `#[serde(with = "crate::stream::secret")]` on a `String` field (after a `slot` id).
 pub fn serialize<S: serde::Serializer>(v: &str, s: S) -> Result<S::Ok, S::Error> {
-    if SAVING.with(Cell::get) { s.serialize_str(&seal(v)) } else { s.serialize_str(v) }
+    let slot = SLOT.with(|s| s.borrow_mut().take());
+    let Some(root) = SAVING.with(|s| s.borrow().clone()) else { return s.serialize_str(v) };
+    let Some(slot) = slot else { return s.serialize_str(&seal(v)) };
+    if v.is_empty() {
+        // Sealed on another computer and not typed here: written back as it was, so that computer still has it.
+        let kept = elsewhere(|all| all.get(&(root, slot)).cloned());
+        return s.serialize_str(kept.as_deref().unwrap_or(""));
+    }
+    // Typed here: this one replaces whatever another computer sealed.
+    elsewhere(|all| all.remove(&(root, slot)));
+    s.serialize_str(&seal(v))
 }
 
-/// For `#[serde(with = "crate::stream::secret")]`: opens a sealed value; one that cannot be opened reads as empty.
+/// For `#[serde(with = "crate::stream::secret")]`: opens a sealed value; one that cannot be opened reads as empty
+/// (and is kept, by its slot, while `loading`).
 pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let slot = SLOT.with(|s| s.borrow_mut().take());
     let saved = <String as serde::Deserialize>::deserialize(d)?;
+    let counting = !IGNORING.with(Cell::get);
     if saved.is_empty() { return Ok(saved) }
     if !saved.starts_with(SEALED) {
-        PLAIN.with(|c| c.set(c.get().wrapping_add(1)));
+        if counting { PLAIN.with(|c| c.set(c.get().wrapping_add(1))) }
         return Ok(saved);
     }
     Ok(open(&saved).unwrap_or_else(|| {
-        LOST.with(|c| c.set(c.get().wrapping_add(1)));
+        if counting {
+            LOST.with(|c| c.set(c.get().wrapping_add(1)));
+            if let Some(slot) = slot {
+                LOADING.with(|l| if let Some(found) = l.borrow_mut().as_mut() { found.insert(slot, saved); });
+            }
+        }
         String::new()
     }))
 }
@@ -198,7 +362,7 @@ mod tests {
         let held = Held { url: URL.into(), other: "plain".into() };
         // Between the app's own parts: as typed.
         assert!(serde_json::to_string(&held).unwrap().contains(URL));
-        let written = saving(|| serde_json::to_string(&held).unwrap());
+        let written = saving(Path::new("folder"), || serde_json::to_string(&held).unwrap());
         assert_eq!(written.contains(URL), !can_seal(), "{written}");
         assert!(!written.contains("very-secret") || !can_seal());
         assert!(written.contains("plain"));
@@ -206,9 +370,9 @@ mod tests {
         assert_eq!(back, held, "Settings shows the address as typed");
         assert_eq!(read, Read { lost: 0, plain: u32::from(!can_seal()) });
         // The same address is written the same way each time, so an unchanged backup stays the same.
-        assert_eq!(saving(|| serde_json::to_string(&held).unwrap()), written);
+        assert_eq!(saving(Path::new("folder"), || serde_json::to_string(&held).unwrap()), written);
         // Empty stays empty.
-        assert_eq!(saving(|| serde_json::to_string(&Held::default()).unwrap()), r#"{"url":"","other":""}"#);
+        assert_eq!(saving(Path::new("folder"), || serde_json::to_string(&Held::default()).unwrap()), r#"{"url":"","other":""}"#);
     }
 
     #[test]
@@ -227,6 +391,40 @@ mod tests {
             assert_eq!(read, Read { lost: 1, plain: 0 });
         }
         assert!(lost_note().contains("Type them again"));
+    }
+
+    #[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
+    #[serde(default)]
+    struct Slotted { #[serde(with = "super::slot")] id: uuid::Uuid, #[serde(with = "super")] url: String }
+
+    /// A portable copy or a synced folder used on two computers: an address the other one sealed is written back
+    /// as it was while it is empty here, so neither computer wipes the other's; typing one here replaces it.
+    #[test]
+    fn a_value_sealed_elsewhere_is_written_back_until_one_is_typed() {
+        let root = std::env::temp_dir().join(format!("rp-secret-{}", uuid::Uuid::new_v4()));
+        let other = format!("{SEALED}00ff00ff00ff");
+        let id = uuid::Uuid::new_v4();
+        let file = format!(r#"[{{"id":"{id}","url":"{other}"}},{{"id":"{}","url":""}}]"#, uuid::Uuid::new_v4());
+        let (list, read) = reading(|| loading(&root, || serde_json::from_str::<Vec<Slotted>>(&file)));
+        let mut list = list.unwrap();
+        assert_eq!((list[0].url.as_str(), read.lost), ("", 1), "empty here, and the operator is told");
+        // Between the app's own parts it stays empty; written to a file, the other computer's copy comes back.
+        assert!(!serde_json::to_string(&list).unwrap().contains(&other));
+        let written = saving(&root, || serde_json::to_string(&list).unwrap());
+        assert_eq!(written.matches(&other).count(), 1, "{written}");
+        assert!(!saving(Path::new("another folder"), || serde_json::to_string(&list).unwrap()).contains(&other), "only for its own folder");
+        // Read again (the next start): still kept.
+        let again = loading(&root, || serde_json::from_str::<Vec<Slotted>>(&written)).unwrap();
+        assert!(saving(&root, || serde_json::to_string(&again).unwrap()).contains(&other));
+        // A backup only looked at changes nothing and counts nothing.
+        let (_, looked) = reading(|| ignoring(|| serde_json::from_str::<Vec<Slotted>>(&format!(r#"[{{"id":"{id}","url":"{SEALED}0102"}}]"#)).unwrap()));
+        assert_eq!(looked, Read::default());
+        // Typed here: the new one is written, and the other computer's is let go.
+        list[0].url = URL.into();
+        let typed = saving(&root, || serde_json::to_string(&list).unwrap());
+        assert!(!typed.contains(&other) && (typed.contains(URL) || can_seal()), "{typed}");
+        list[0].url.clear();
+        assert!(!saving(&root, || serde_json::to_string(&list).unwrap()).contains(&other), "cleared later: stays empty");
     }
 
     #[cfg(windows)]

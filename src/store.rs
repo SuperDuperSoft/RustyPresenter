@@ -109,7 +109,7 @@ impl Store {
         };
         let found = migrate::read_format(&text).map_err(|e| unreadable(&e))?;
         let step = migrate::step(found, SUPPORTED_FORMAT);
-        let (parsed, secrets) = crate::stream::secret::reading(|| serde_json::from_str::<Data>(&text));
+        let (parsed, secrets) = crate::stream::secret::reading(|| crate::stream::secret::loading(&self.root, || serde_json::from_str::<Data>(&text)));
         let mut data = match parsed {
             Ok(d) => d.upgrade(),
             // A newer build's data may not parse here; it still opens (read-only, empty) instead of refusing to start.
@@ -159,7 +159,7 @@ impl Store {
     /// (`write_data`) can then run after the lock is let go.
     pub fn encode(&self, data: &Data) -> io::Result<Vec<u8>> {
         let data = crate::scripture::online::without_online_text(data, &self.root);
-        crate::stream::secret::saving(|| serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)
+        crate::stream::secret::saving(&self.root, || serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)
     }
 
     /// Writes bytes from `encode` to `data.json`, safely (a temp file, flushed to the disk, then renamed).
@@ -239,7 +239,7 @@ impl Store {
         let data = crate::scripture::online::without_online_text(data, &self.root);
         // Each file reaches the disk before the marker is written, so a power cut can never leave a backup that is
         // marked complete with an empty `data.json`.
-        write_synced(&partial.join("data.json"), &crate::stream::secret::saving(|| serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)?)?;
+        write_synced(&partial.join("data.json"), &crate::stream::secret::saving(&self.root, || serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)?)?;
         write_synced(&partial.join("manifest.json"), &serde_json::to_vec_pretty(&Manifest { created: created.clone(), assets, missing }).map_err(io::Error::other)?)?;
         write_synced(&partial.join("COMPLETE"), b"ok")?;
         fs::rename(&partial, &dir)?;
@@ -268,7 +268,8 @@ impl Store {
             #[cfg(test)]
             BACKUPS_READ.with(|n| n.set(n.get() + 1));
             let manifest: Option<Manifest> = fs::read(p.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            let data: Option<Data> = fs::read(p.join("data.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            // Only looked at: a stream address sealed on another computer in an old backup is not this data's (S32).
+            let data: Option<Data> = fs::read(p.join("data.json")).ok().and_then(|b| crate::stream::secret::ignoring(|| serde_json::from_slice(&b).ok()));
             match (manifest, data) {
                 (Some(m), Some(d)) => {
                     let info = BackupInfo { name, created: m.created, assets: m.assets.len(), songs: d.songs.len(), services: d.services.len() };
@@ -299,7 +300,8 @@ impl Store {
         let dir = self.root.join("backups").join(name);
         if !dir.join("COMPLETE").exists() { return Err(crate::tr!("That backup is incomplete and cannot be restored.")); }
         let manifest: Manifest = serde_json::from_slice(&fs::read(dir.join("manifest.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let mut data: Data = serde_json::from_slice::<Data>(&fs::read(dir.join("data.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?.upgrade();
+        let bytes = fs::read(dir.join("data.json")).map_err(|e| e.to_string())?;
+        let mut data: Data = crate::stream::secret::loading(&self.root, || serde_json::from_slice::<Data>(&bytes)).map_err(|e| e.to_string())?.upgrade();
         if data.format > SUPPORTED_FORMAT { return Err(crate::theme::strings::newer_data().into()); }
         // An older backup comes back in this build's format; the data it replaces is copied aside below.
         self.upgrade_format(&mut data, false)?;
@@ -692,6 +694,64 @@ mod tests {
         assert_eq!((loaded.settings.record.stream[0].url.as_str(), loaded.settings.record.stream[0].on), ("", true));
         assert_eq!(loaded.settings.record.extras.captions.youtube, CAPTIONS);
         assert_eq!(read.lost, 1);
+        // Saved here again (a portable copy or a synced folder): the other computer's address is kept for it,
+        // in data.json and in backups, and a backup only listed never says an address was lost.
+        let foreign = format!("{}00ff00ff", secret::SEALED);
+        moved.save(&loaded).unwrap();
+        assert!(fs::read_to_string(moved.data_path()).unwrap().contains(&foreign));
+        let kept = moved.backup(&loaded).unwrap();
+        assert!(fs::read_to_string(moved.root.join("backups").join(&kept).join("data.json")).unwrap().contains(&foreign));
+        let (listed, read) = secret::reading(|| moved.backups());
+        assert_eq!((listed.len(), read), (1, secret::Read::default()));
+        assert!(fs::read_to_string(moved.data_path()).unwrap().contains(&foreign), "listing changes nothing");
+    }
+
+    /// S32: a saved livestream setup holds its own copy of the destinations, under the same ids: an address there
+    /// sealed on another computer is kept for that setup only, and the main one typed here is written as typed.
+    #[test]
+    fn a_setups_address_sealed_elsewhere_is_kept_apart() {
+        use crate::stream::{Destination, Service, secret};
+        let store = Store::open(test_dir()).unwrap();
+        let mut data = Data::default();
+        data.settings.record.stream.push(Destination { id: uuid::Uuid::new_v4(), service: Service::Custom, url: "srt://main.example.org:9000?streamid=main".into(), ..Default::default() });
+        crate::record::setups::save(&mut data.settings.record, "Wedding");
+        data.settings.record.setups[0].prefs.stream[0].url = "srt://wedding.example.org:9000?streamid=wedding".into();
+        store.save(&data).unwrap();
+        let wedding = &data.settings.record.setups[0].prefs.stream[0].url;
+        let mine = if secret::can_seal() { secret::seal(wedding) } else { wedding.clone() };
+        let foreign = format!("{}0c0d0e0f", secret::SEALED);
+        fs::write(store.data_path(), fs::read_to_string(store.data_path()).unwrap().replace(&mine, &foreign)).unwrap();
+        let (loaded, read) = secret::reading(|| store.load_checked());
+        let loaded = loaded.unwrap().data;
+        assert_eq!(read.lost, 1);
+        assert_eq!(loaded.settings.record.stream[0].url, data.settings.record.stream[0].url, "the main address is untouched");
+        assert_eq!(loaded.settings.record.setups[0].prefs.stream[0].url, "");
+        store.save(&loaded).unwrap();
+        let saved = fs::read_to_string(store.data_path()).unwrap();
+        assert_eq!(saved.matches(&foreign).count(), 1, "kept for the setup only: {saved}");
+        let again = store.load().unwrap();
+        assert_eq!(again.settings.record.stream[0].url, data.settings.record.stream[0].url);
+    }
+
+    /// S32: the captions address sealed on another computer is kept too, though an empty one is never written.
+    #[test]
+    fn a_captions_address_sealed_elsewhere_is_kept() {
+        let store = Store::open(test_dir()).unwrap();
+        store.save(&Data::default()).unwrap();
+        let foreign = format!("{}0a0b0c0d", crate::stream::secret::SEALED);
+        let plain = fs::read_to_string(store.data_path()).unwrap();
+        assert!(!plain.contains("\"youtube\""), "empty: left out");
+        let mut v: serde_json::Value = serde_json::from_str(&plain).unwrap();
+        v["settings"]["record"]["extras"]["captions"]["youtube"] = serde_json::Value::String(foreign.clone());
+        fs::write(store.data_path(), serde_json::to_vec(&v).unwrap()).unwrap();
+        let (loaded, read) = crate::stream::secret::reading(|| store.load_checked());
+        let mut data = loaded.unwrap().data;
+        assert_eq!((data.settings.record.extras.captions.youtube.as_str(), read.lost), ("", 1));
+        store.save(&data).unwrap();
+        assert!(fs::read_to_string(store.data_path()).unwrap().contains(&foreign));
+        data.settings.record.extras.captions.youtube = "http://upload.youtube.com/closedcaption?cid=typed-here".into();
+        store.save(&data).unwrap();
+        assert!(!fs::read_to_string(store.data_path()).unwrap().contains(&foreign), "typed here: replaced");
     }
 
     /// A data.json as v0.2 wrote it: format 1, a picture background on the church and on one item.
