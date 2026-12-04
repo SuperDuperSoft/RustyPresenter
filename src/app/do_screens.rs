@@ -65,19 +65,7 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
                     s.assign("audience", ScreenTarget::Window);
                     return Ok(());
                 }
-                match s.audience_before_window.take() {
-                    Some((id, target, was_on)) if target != ScreenTarget::Window && s.find(id).is_some_and(|(g, _)| g == "audience") => {
-                        // The monitor goes back to this screen even if another screen took it in between.
-                        if let ScreenTarget::Monitor(_) = &target {
-                            for x in s.audience.screens.iter_mut().chain(s.stage.screens.iter_mut()).filter(|x| x.id != id) {
-                                if x.output().target == target { x.output_mut().target = ScreenTarget::None }
-                            }
-                        }
-                        if let Some(x) = s.find_mut(id) { x.output_mut().target = target }
-                        s.audience.on = was_on;
-                    }
-                    _ => s.audience.on = false,
-                }
+                if !s.put_back_audience() { s.audience.on = false }
                 Ok(())
             }));
             if let Err(e) = app.sync_screens() {
