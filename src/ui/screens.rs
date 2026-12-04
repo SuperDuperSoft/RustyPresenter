@@ -459,7 +459,10 @@ pub fn start_windows(app: &App, restored: bool) -> Vec<crate::model::ScreenWindo
     // A test pattern left on is never what a service should start with (N20).
     let testing = app.data().settings.screens.clone().clear_tests();
     if testing && let Err(e) = app.edit_untracked(|d| { d.settings.screens.clear_tests(); Ok(()) }) { eprintln!("Could not turn the test patterns off: {e}") }
-    let windowed = !restored && app.data().settings.screens.audience_before_window.is_some();
+    // Only a projector is put back. A window chosen when the audience screen showed nowhere (or was off) stays: for
+    // a church with no projector, or one that captures that window, it is the normal output, and the saved place is
+    // kept so unticking still puts things back as they were.
+    let windowed = !restored && matches!(app.data().settings.screens.audience_before_window, Some((_, ScreenTarget::Monitor(_), _)));
     if windowed && let Err(e) = app.edit_untracked(|d| { d.settings.screens.put_back_audience(); Ok(()) }) { eprintln!("Could not put the audience screen back: {e}") }
     let (on, windows) = { let d = app.data(); (d.settings.screens_at_start, d.settings.screens.windows()) };
     if on || restored || windows.is_empty() { return windows }
@@ -785,6 +788,27 @@ mod tests {
         app.edit(|d| { d.settings.screens.assign("audience", ScreenTarget::Window); d.settings.screens.audience_before_window = Some((uuid::Uuid::from_u128(99), projector.clone(), true)); Ok(()) }).unwrap();
         assert_eq!(room(&start_windows(&app, false)), Some(ScreenTarget::Window));
         assert_eq!(app.data().settings.screens.audience_before_window, None);
+    }
+
+    /// B48: a window ticked when the audience screen showed nowhere, or was off, is the church's own output (no
+    /// projector, or a capture of the window): a normal start keeps it, and keeps the saved place for unticking.
+    #[test]
+    fn a_start_keeps_the_audience_window_when_there_was_no_projector() {
+        let app = test_app();
+        let id = app.data().settings.screens.audience.screens[0].id;
+        let room = |w: &[crate::model::ScreenWindow]| w.iter().find(|w| w.key == "room").map(|w| w.target.clone());
+        for saved in [(id, ScreenTarget::None, false), (id, ScreenTarget::None, true)] {
+            app.edit(|d| {
+                let s = &mut d.settings.screens;
+                s.assign("audience", ScreenTarget::Window);
+                s.audience_before_window = Some(saved.clone());
+                Ok(())
+            }).unwrap();
+            assert_eq!(room(&start_windows(&app, false)), Some(ScreenTarget::Window), "{saved:?}");
+            let s = app.data().settings.screens.clone();
+            assert!(s.audience.on, "{saved:?}");
+            assert_eq!(s.audience_before_window, Some(saved.clone()), "unticking still puts it back as it was");
+        }
     }
 
     #[test]

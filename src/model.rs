@@ -501,8 +501,9 @@ pub struct ScreenSetup {
     pub stage: ScreenGroup,
     /// While the audience screen is shown in a window on this computer (`screens/room_window`): the first audience
     /// screen's id, where it went before and whether the group was on, so unticking puts it back. Saved, so quitting
-    /// in between still puts it back: a normal start puts it back by itself (`put_back_audience`), so a service
-    /// never starts with the audience screen in a window on the operator's display.
+    /// in between still puts it back: when it was on a projector a normal start puts it back by itself
+    /// (`put_back_audience`), so a service never starts with the audience screen in a window on the operator's
+    /// display. A window chosen when it showed nowhere is left as it is (that window is then the output).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience_before_window: Option<(Uuid, ScreenTarget, bool)>,
 }
