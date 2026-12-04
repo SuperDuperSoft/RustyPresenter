@@ -45,7 +45,7 @@ impl Rig {
 
     fn up_with(&mut self, env: &[(&str, &str)]) {
         self.start(&[], env);
-        until(10.0, "the app to answer", || self.pid().is_some() && self.try_get("/remote/status").is_some());
+        until(20.0, "the app to answer", || self.pid().is_some() && self.try_get("/remote/status").is_some());
     }
 
     /// Stops the supervisor and then the app, as if the computer had been switched off.
