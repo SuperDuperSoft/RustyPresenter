@@ -29,9 +29,12 @@ pub(super) async fn run(app: &Arc<App>, action: &str, body: &[u8]) -> Result<Val
             if app.read_only() { return Err(ActionError::bad(crate::theme::strings::newer_data())); }
             let app = app.clone();
             tokio::task::spawn_blocking(move || {
-                let mut restored = tryr!(app.store.restore(&name));
+                let (restored, secrets) = crate::stream::secret::reading(|| app.store.restore(&name));
+                let mut restored = tryr!(restored);
                 let removed = bible::blocklist::strip(&mut restored);
                 if removed > 0 { app.live().notice = Some(passages_removed(removed)); }
+                // A backup from another computer: its sealed stream addresses cannot be read here (S32).
+                if secrets.lost > 0 { app.live().notice = Some(crate::stream::secret::lost_note()); }
                 // Saved again through the numbered saves, so an edit's save still on its way to the disk can't put the
                 // replaced data back over the restored file.
                 let save = {

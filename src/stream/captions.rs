@@ -43,8 +43,9 @@ pub struct Prefs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<bool>,
     /// YouTube Studio's "captions ingestion URL" (Stream settings → Closed captions → POST captions to URL); empty:
-    /// none. It lets anyone add captions to the church's stream, so it is never shown in a log.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// none. It lets anyone add captions to the church's stream, so it is never shown in a log, and it is sealed in
+    /// `data.json` and backups where the computer can (`super::secret`).
+    #[serde(skip_serializing_if = "String::is_empty", with = "crate::stream::secret")]
     pub youtube: String,
     /// The microphone or line-in they listen to (a name as FFmpeg opens it); empty: the stream's own sound input.
     #[serde(skip_serializing_if = "String::is_empty")]

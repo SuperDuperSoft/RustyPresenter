@@ -28,6 +28,7 @@ pub mod keys;
 pub mod level;
 pub mod live_info;
 pub mod lyrics;
+pub mod secret;
 pub mod ndi;
 pub mod network_card;
 pub mod own_scenes;
@@ -113,7 +114,9 @@ pub struct Destination {
     /// The operator's own name for it ("Church YouTube"); empty: the service's.
     pub name: String,
     pub service: Service,
-    /// A custom server's address; not used by the others.
+    /// A custom server's address; not used by the others. It can hold a secret (SRT's passphrase, a key pasted
+    /// into it), so it is sealed in `data.json` and backups where the computer can (`secret`).
+    #[serde(with = "crate::stream::secret")]
     pub url: String,
     /// The stream key (a password). Never shown or logged (see `shown`) and never saved with the data: it is
     /// kept in the computer's password store and put here when it is needed (`keys::fill`).

@@ -26,12 +26,22 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     // New data names its first service in the computer's language, so that language is set before it is made.
     if !store.data_path().exists() { let _ = crate::i18n::set_language(&crate::i18n::resolve("")); }
     // No data.json but a backup (the file was deleted or lost in a copy): offer it before starting empty.
-    let mut from_backup = if store.data_path().exists() { None } else { offer_backup_for_missing_data(&store, &root, ask) };
-    let loaded = match store.load_checked() {
+    // Stream addresses sealed on another computer (S32) are counted as they are read, so the operator is told.
+    use crate::stream::secret::reading;
+    let (mut from_backup, offered) = reading(|| if store.data_path().exists() { None } else { offer_backup_for_missing_data(&store, &root, ask) });
+    let (loaded, read) = reading(|| store.load_checked());
+    let mut lost = offered.lost + read.lost;
+    let loaded = match loaded {
         Ok(loaded) => loaded,
         // Only a file that is there but cannot be understood offers a backup; a disk or permission problem is said
         // as it is, so a backup never replaces data that could be read once the problem is fixed.
-        Err(crate::store::LoadError::Unreadable(problem)) => { let (loaded, said) = start_from_backup(&store, &problem, ask)?; from_backup = Some(said); loaded }
+        Err(crate::store::LoadError::Unreadable(problem)) => {
+            let (started, read) = reading(|| start_from_backup(&store, &problem, ask));
+            lost += read.lost;
+            let (loaded, said) = started?;
+            from_backup = Some(said);
+            loaded
+        }
         Err(crate::store::LoadError::Other(problem)) => return Err(problem),
     };
     let crate::store::Loaded { mut data, read_only } = loaded;
@@ -53,6 +63,11 @@ pub fn open_asking(listener: TcpListener, root: PathBuf, port: u16, ask: &dyn Fn
     if removed > 0 { app.live().notice = Some(crate::scripture::strings::passages_removed(removed)); }
     if let Some(e) = unsaved { app.live().notice = Some(crate::tr!("Could not save: {reason}", reason = e)); }
     if let Some(said) = from_backup { app.live().notice = Some(said); }
+    if lost > 0 {
+        let note = crate::stream::secret::lost_note();
+        let mut live = app.live();
+        live.notice = Some(match live.notice.take() { Some(n) => format!("{n} {note}"), None => note });
+    }
     Ok(Started { app, listener, root })
 }
 

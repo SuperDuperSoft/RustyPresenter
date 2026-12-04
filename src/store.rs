@@ -109,7 +109,8 @@ impl Store {
         };
         let found = migrate::read_format(&text).map_err(|e| unreadable(&e))?;
         let step = migrate::step(found, SUPPORTED_FORMAT);
-        let mut data = match serde_json::from_str::<Data>(&text) {
+        let (parsed, secrets) = crate::stream::secret::reading(|| serde_json::from_str::<Data>(&text));
+        let mut data = match parsed {
             Ok(d) => d.upgrade(),
             // A newer build's data may not parse here; it still opens (read-only, empty) instead of refusing to start.
             Err(_) if step == migrate::Step::Newer => Data::default(),
@@ -123,6 +124,8 @@ impl Store {
             changed = true;
         }
         changed |= data.after_load();
+        // Stream addresses an older version saved as typed are sealed now, not at the next change (S32).
+        changed |= secrets.plain > 0 && crate::stream::secret::can_seal();
         if changed && !read_only && let Err(e) = self.save(&data) {
             eprintln!("Could not save the data after loading it ({e}); the next save writes it.");
         }
@@ -156,7 +159,7 @@ impl Store {
     /// (`write_data`) can then run after the lock is let go.
     pub fn encode(&self, data: &Data) -> io::Result<Vec<u8>> {
         let data = crate::scripture::online::without_online_text(data, &self.root);
-        serde_json::to_vec_pretty(&*data).map_err(io::Error::other)
+        crate::stream::secret::saving(|| serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)
     }
 
     /// Writes bytes from `encode` to `data.json`, safely (a temp file, flushed to the disk, then renamed).
@@ -236,7 +239,7 @@ impl Store {
         let data = crate::scripture::online::without_online_text(data, &self.root);
         // Each file reaches the disk before the marker is written, so a power cut can never leave a backup that is
         // marked complete with an empty `data.json`.
-        write_synced(&partial.join("data.json"), &serde_json::to_vec_pretty(&*data).map_err(io::Error::other)?)?;
+        write_synced(&partial.join("data.json"), &crate::stream::secret::saving(|| serde_json::to_vec_pretty(&*data)).map_err(io::Error::other)?)?;
         write_synced(&partial.join("manifest.json"), &serde_json::to_vec_pretty(&Manifest { created: created.clone(), assets, missing }).map_err(io::Error::other)?)?;
         write_synced(&partial.join("COMPLETE"), b"ok")?;
         fs::rename(&partial, &dir)?;
@@ -651,6 +654,44 @@ mod tests {
         assert_eq!(store.backups()[0].songs, 2, "the new folder's counts");
         fs::remove_dir_all(a.join("backups").join(&name)).unwrap();
         assert!(store.backups().is_empty(), "a removed backup is no longer listed");
+    }
+
+    /// S32: a stream address with a secret in it is sealed in data.json and backups (on Windows), opens again
+    /// as typed, and one saved as typed by an older version is sealed when it loads.
+    #[test]
+    fn stream_secrets_are_sealed_in_the_saved_data() {
+        use crate::stream::{Destination, Service, secret};
+        const URL: &str = "srt://ingest.example.org:9000?streamid=abc&passphrase=very-secret";
+        const CAPTIONS: &str = "http://upload.youtube.com/closedcaption?cid=captions-secret";
+        let mut data = Data::default();
+        data.settings.record.stream.push(Destination { id: uuid::Uuid::from_u128(7), service: Service::Custom, url: URL.into(), on: true, ..Default::default() });
+        data.settings.record.extras.captions.youtube = CAPTIONS.into();
+        let store = Store::open(test_dir()).unwrap();
+        store.save(&data).unwrap();
+        let name = store.backup(&data).unwrap();
+        let sealed = secret::can_seal();
+        for file in [store.data_path(), store.root.join("backups").join(&name).join("data.json")] {
+            let text = fs::read_to_string(&file).unwrap();
+            assert_eq!(!text.contains("very-secret") && !text.contains("captions-secret"), sealed, "{}", file.display());
+        }
+        assert!(store.backed_up(&data), "unchanged data is written the same way each time");
+        let back = store.load().unwrap();
+        assert_eq!((back.settings.record.stream[0].url.as_str(), back.settings.record.extras.captions.youtube.as_str()), (URL, CAPTIONS), "Settings shows them as typed");
+        // An older data.json, as typed: it loads, and is sealed at once.
+        let old = Store::open(test_dir()).unwrap();
+        fs::write(old.data_path(), serde_json::to_vec(&data).unwrap()).unwrap();
+        assert_eq!(old.load().unwrap().settings.record.stream[0].url, URL);
+        assert_eq!(fs::read_to_string(old.data_path()).unwrap().contains("very-secret"), !sealed);
+        // Sealed on another computer: it loads with the address empty, and says so; nothing else is lost.
+        let moved = Store::open(test_dir()).unwrap();
+        let other = fs::read_to_string(store.data_path()).unwrap().replace(&secret::seal(URL), &format!("{}00ff00ff", secret::SEALED));
+        let other = if sealed { other } else { other.replace(URL, &format!("{}00ff00ff", secret::SEALED)) };
+        fs::write(moved.data_path(), other).unwrap();
+        let (loaded, read) = secret::reading(|| moved.load_checked());
+        let loaded = loaded.unwrap().data;
+        assert_eq!((loaded.settings.record.stream[0].url.as_str(), loaded.settings.record.stream[0].on), ("", true));
+        assert_eq!(loaded.settings.record.extras.captions.youtube, CAPTIONS);
+        assert_eq!(read.lost, 1);
     }
 
     /// A data.json as v0.2 wrote it: format 1, a picture background on the church and on one item.
