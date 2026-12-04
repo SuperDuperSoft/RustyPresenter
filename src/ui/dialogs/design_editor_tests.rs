@@ -69,6 +69,29 @@ fn the_add_menu_opens_the_editor_and_save_adds_the_item() {
 }
 
 #[test]
+fn a_slides_auto_advance_is_typed_shown_and_saved() {
+    let app = test_app();
+    let op = opened(&app);
+    op.ui.invoke_menu("add-design".into());
+    assert_eq!(g(&op).get_advance(), "", "off to start with");
+    assert!(find(&op, "Inspector::advance").is_some());
+    g(&op).set_advance("x".into());
+    g(&op).invoke_advance_edited("x".into());
+    assert_eq!(g(&op).get_advance(), "x", "not a number yet: left as typed, the slide unchanged");
+    g(&op).set_advance("7.5".into());
+    g(&op).invoke_advance_edited("7.5".into());
+    g(&op).invoke_add_slide(false);
+    assert_eq!(g(&op).get_advance(), "7.5", "a new slide keeps the time, as it keeps the transition");
+    g(&op).set_advance("".into());
+    g(&op).invoke_advance_edited("".into());
+    g(&op).invoke_select_slide(0);
+    assert_eq!(g(&op).get_advance(), "7.5");
+    click(&op, "DesignEditorDialog::save");
+    let saved = designs(&app);
+    assert_eq!(saved[0].2.iter().map(|d| d.advance_ms).collect::<Vec<_>>(), [Some(7500), None]);
+}
+
+#[test]
 fn the_slide_is_drawn_as_the_room_draws_it() {
     let app = test_app();
     let op = opened(&app);

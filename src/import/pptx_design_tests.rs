@@ -268,6 +268,33 @@ fn slides_come_in_show_order_with_notes_backgrounds_and_transitions() {
     assert_eq!(a.transition, Transition { kind: TransitionKind::Cover, ms: 1000, dir: Dir::Left });
     assert_eq!(b.notes, "Pray first");
     assert_eq!(b.transition, Transition::default(), "no transition in the file: the normal crossfade");
+    assert_eq!((a.advance_ms, b.advance_ms), (None, None), "no \"After\" time: waits for Next");
+}
+
+#[test]
+fn a_slides_after_time_turns_it_by_itself() {
+    // PowerPoint's "After 5 seconds" (with clicking off), as newer PowerPoint writes it: in mc:Choice and mc:Fallback.
+    let timed = format!(r#"<?xml version="1.0"?><p:sld {NS} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><p:cSld><p:spTree/></p:cSld><mc:AlternateContent><mc:Choice Requires="p14"><p:transition spd="slow" p14:dur="2000" advClick="0" advTm="5000"><p:fade/></p:transition></mc:Choice><mc:Fallback><p:transition spd="slow" advClick="0" advTm="5000"><p:fade/></p:transition></mc:Fallback></mc:AlternateContent></p:sld>"#);
+    let only_time = format!(r#"<?xml version="1.0"?><p:sld {NS}><p:cSld><p:spTree/></p:cSld><p:transition advTm="2500"/></p:sld>"#);
+    let file = pptx_with(&[(slide_xml("", ""), vec![]), (timed, vec![]), (only_time, vec![])], &[0, 1, 2], (12_192_000, 6_858_000), vec![]);
+    let (c, _) = run(file);
+    let times: Vec<Option<u32>> = c.slides.iter().map(|d| d.advance_ms).collect();
+    assert_eq!(times, [None, Some(5000), Some(2500)]);
+    assert_eq!(c.slides[1].transition, Transition { kind: TransitionKind::Fade, ms: 2000, dir: Dir::default() });
+    assert_eq!(c.slides[2].transition, Transition::default(), "a time with no effect keeps the normal crossfade");
+    // The room's slides: the timed slide turns by itself, the others wait for Next.
+    let shown: Vec<Option<u32>> = crate::slides::design_slides(&c.slides).iter().map(|s| s.advance_ms).collect();
+    assert_eq!(shown, [None, Some(5000), Some(2500)]);
+}
+
+#[test]
+fn after_times_are_left_out_when_use_timings_is_off() {
+    let timed = format!(r#"<?xml version="1.0"?><p:sld {NS}><p:cSld><p:spTree/></p:cSld><p:transition advTm="2500"><p:fade/></p:transition></p:sld>"#);
+    let (name, xml) = crate::import::transitions::tests::pres_props(r#" useTimings="0""#);
+    let file = pptx_with(&[(timed, vec![])], &[0], (12_192_000, 6_858_000), vec![(name, xml.into_bytes())]);
+    let (c, _) = run(file);
+    assert_eq!(c.slides[0].advance_ms, None, "PowerPoint's show waits for clicks");
+    assert_eq!(c.slides[0].transition.kind, TransitionKind::Fade, "the transition stays");
 }
 
 /// One effect as PowerPoint writes it, inside its click group.

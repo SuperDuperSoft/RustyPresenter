@@ -67,6 +67,7 @@ pub fn convert<R: Read + Seek>(r: R, put: Put) -> Option<Converted> {
     let geo = Geo { s, ox: (W - cx * s) / 2.0, oy: (H - cy * s) / 2.0, cx, cy };
     let mut out = Converted::default();
     let mut shared = Shared::default();
+    let timed = super::transitions::pptx_uses_timings(&mut p);
     for (part, xml) in notes::pptx_slides(&mut p)? {
         // An editable slide set holds MAX_SLIDES: count the rest for the job's note, but store nothing of theirs.
         if out.slides.len() >= MAX_SLIDES { out.left_out += 1; continue }
@@ -74,6 +75,7 @@ pub fn convert<R: Read + Seek>(r: R, put: Put) -> Option<Converted> {
         let mut io = Io { p: &mut p, put: &mut *put, shared: &mut shared };
         let (mut d, lost) = slide(&mut io, &geo, &part, &xml, &pres_xml).unwrap_or_default();
         d.notes = notes::slide_notes(&mut p, &part);
+        if !timed { d.advance_ms = None }
         out.lost += lost;
         out.slides.push(d);
     }
@@ -194,7 +196,7 @@ fn slide<R: Read + Seek>(io: &mut Io<R>, geo: &Geo, part: &str, xml: &str, pres_
     let transition = super::transitions::slide_transition(&sld).unwrap_or_default();
     let anims = cv.anims(sld.root_element(), &made);
     let lost = made.lost + made.objs.len().saturating_sub(MAX_OBJECTS);
-    let mut d = Design { objects: made.objs, transition, notes: String::new(), anims };
+    let mut d = Design { objects: made.objs, transition, notes: String::new(), anims, advance_ms: super::transitions::slide_advance(&sld) };
     d.sanitise();
     Some((d, lost))
 }

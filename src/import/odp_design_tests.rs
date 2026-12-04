@@ -285,6 +285,7 @@ fn notes_transitions_and_times_follow_the_shown_pages() {
     assert_eq!(out.designs[0].transition, Transition::default());
     assert_eq!(out.designs[1].transition, Transition { kind: crate::design::TransitionKind::Wipe, ms: 2000, dir: crate::design::Dir::Right });
     assert_eq!(out.advance_ms, [None, Some(5000)]);
+    assert_eq!((out.designs[0].advance_ms, out.designs[1].advance_ms), (None, Some(5000)), "each designed slide keeps its own time");
 }
 
 /// One effect node as LibreOffice writes it: `node` the node-type, `class` and `id` the preset, `sub` its sub-type,

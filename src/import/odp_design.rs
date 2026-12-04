@@ -23,7 +23,7 @@ pub struct OdpDesigns {
     pub designs: Vec<Design>,
     /// Objects that could not be copied and are grey boxes now.
     pub placeholders: usize,
-    /// Each slide's automatic time in ms (LibreOffice's automatic page change); designed slides keep none yet.
+    /// Each slide's automatic time in ms (LibreOffice's automatic page change), also kept in each design.
     pub advance_ms: Vec<Option<u32>>,
     /// Shown pages past `MAX_SLIDES`, which were not converted (nothing of theirs is stored).
     pub left_out: usize,
@@ -71,6 +71,7 @@ pub fn convert<R: Read + Seek>(r: R, put: &mut dyn FnMut(&[u8], &str) -> Option<
     for (i, page) in pages.into_iter().take(crate::design::MAX_SLIDES).enumerate() {
         let mut d = cv.page(&sheet, page);
         d.transition = transitions.get(i).copied().flatten().unwrap_or_default();
+        d.advance_ms = advance_ms.get(i).copied().flatten();
         d.notes = page.children().find(|n| is(n, "notes")).map(odp_notes).unwrap_or_default();
         d.sanitise();
         designs.push(d);

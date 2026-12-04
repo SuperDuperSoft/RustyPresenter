@@ -38,6 +38,10 @@ pub struct Design {
     /// The objects' animation steps, in order (`anim`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anims: Vec<Anim>,
+    /// Turns to the next slide by itself this long (ms) after it is fully shown (PowerPoint's "After", LibreOffice's
+    /// automatic page change). `None`: waits for Next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_ms: Option<u32>,
 }
 
 /// A stored slide as read, before old builds become steps.
@@ -51,11 +55,13 @@ struct DesignWire {
     notes: String,
     #[serde(default)]
     anims: Vec<Anim>,
+    #[serde(default)]
+    advance_ms: Option<u32>,
 }
 
 impl From<DesignWire> for Design {
     fn from(w: DesignWire) -> Design {
-        let mut d = Design { objects: w.objects, transition: w.transition, notes: w.notes, anims: w.anims };
+        let mut d = Design { objects: w.objects, transition: w.transition, notes: w.notes, anims: w.anims, advance_ms: w.advance_ms };
         d.upgrade_builds();
         d
     }
@@ -282,7 +288,9 @@ impl Design {
         if self.anims.iter().any(|a| a.para.is_some()) { return self.split_paras().at_step(step) }
         let st = self.states_after(usize::from(step.min(self.steps())));
         let objects = self.objects.iter().zip(&st).filter(|(_, s)| s.shown).map(|(o, s)| anim::posed(o, s)).collect();
-        Design { objects, anims: vec![], ..self.clone() }
+        // Only what the room draws: the notes and the time go on the `Slide` itself (`slides::design_slides`), so
+        // changing them while the item is live is a notes-only change, not a different slide on screen.
+        Design { objects, anims: vec![], notes: String::new(), advance_ms: None, ..self.clone() }
     }
 
     /// The slide's words, top to bottom, for the stage screen and the phone.
@@ -342,6 +350,7 @@ impl Design {
             }
         }
         self.transition.ms = self.transition.ms.min(TRANSITION_MAX_MS);
+        if let Some(ms) = &mut self.advance_ms { *ms = (*ms).min(crate::model::ADVANCE_MAX_MS) }
         self.upgrade_builds();
         self.sanitise_anims();
         *self != before
@@ -444,5 +453,57 @@ mod slide_tests {
         assert!(matches!(&slides[0].content, SlideContent::Design { design, step: 0, steps: 1, .. } if design.objects.len() == 1));
         assert!(matches!(&slides[1].content, SlideContent::Design { design, step: 1, .. } if design.objects.len() == 2));
         assert_eq!((slides[1].notes.as_str(), slides[2].notes.as_str()), ("Pray first", ""));
+    }
+
+    #[test]
+    fn a_slides_own_time_runs_once_it_is_fully_built() {
+        let t = |s: &str, build| Obj { build, ..Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0)) };
+        let mut built = Design { objects: vec![t("title", 0), t("point", 1)], advance_ms: Some(5000), ..Default::default() };
+        built.upgrade_builds();
+        let plain = Design { advance_ms: Some(2500), ..Default::default() };
+        let slides = crate::slides::design_slides(&[built, plain, Design::default()]);
+        assert_eq!(slides.iter().map(|s| s.advance_ms).collect::<Vec<_>>(), [None, Some(5000), Some(2500), None]);
+    }
+
+    #[test]
+    fn a_short_time_waits_for_the_last_steps_animations() {
+        let t = |s: &str, build| Obj { build, ..Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0)) };
+        let mut d = Design { objects: vec![t("title", 0), t("point", 1)], advance_ms: Some(1000), ..Default::default() };
+        d.upgrade_builds();
+        d.anims[0].dur_ms = 4000;
+        let slides = crate::slides::design_slides(std::slice::from_ref(&d));
+        assert_eq!(slides[1].advance_ms, Some(4000), "the point is still coming in after 1 s");
+        d.advance_ms = Some(6000);
+        assert_eq!(crate::slides::design_slides(&[d])[1].advance_ms, Some(6000), "a longer time is kept");
+        // A slide's first step comes in after its transition.
+        let mut first = Design { objects: vec![t("title", 0)], advance_ms: Some(500), transition: Transition { kind: TransitionKind::Fade, ms: 800, ..Default::default() }, ..Default::default() };
+        first.anims.push(Anim { dur_ms: 1000, ..Anim::new(first.objects[0].id, AnimKind::Entrance, Effect::Fly, Start::WithPrevious) });
+        assert_eq!(first.steps(), 0);
+        assert_eq!(crate::slides::design_slides(&[first])[0].advance_ms, Some(1800));
+    }
+
+    #[test]
+    fn changing_a_live_slides_time_or_notes_keeps_it_on_screen() {
+        let t = |s: &str| Obj::new(ObjKind::text(s, TextStyle::default()), PctRect::new(0.0, 0.0, 50.0, 20.0));
+        let d = Design { objects: vec![t("Welcome")], notes: "Smile".into(), advance_ms: Some(5000), ..Default::default() };
+        let old = crate::slides::design_slides(&[d.clone(), Design::default()]);
+        let shown = |s: &crate::model::Slide| match &s.content { SlideContent::Design { design, .. } => design.clone(), _ => unreachable!() };
+        assert_eq!((shown(&old[0]).advance_ms, shown(&old[0]).notes.as_str()), (None, ""), "they go on the slide, not in what the room draws");
+        let new = crate::slides::design_slides(&[Design { notes: "Wave".into(), advance_ms: Some(8000), ..d }, Design::default()]);
+        assert_eq!((new[0].advance_ms, new[0].notes.as_str()), (Some(8000), "Wave"));
+        let decided = crate::sections::decide(&old, 0, &new, true, |i| crate::sections::map_position(&old, i, &new));
+        assert_eq!(decided, crate::sections::Decision::NotesOnly, "taken in quietly, with the new time");
+    }
+
+    #[test]
+    fn a_slides_time_is_saved_only_when_it_has_one_and_kept_under_an_hour() {
+        let json = serde_json::to_value(Design::default()).unwrap();
+        assert!(json.get("advance_ms").is_none(), "{json}");
+        let d: Design = serde_json::from_str(r#"{"advance_ms":5000}"#).unwrap();
+        assert_eq!(d.advance_ms, Some(5000));
+        assert_eq!(serde_json::to_value(&d).unwrap()["advance_ms"], 5000);
+        let mut long = Design { advance_ms: Some(u32::MAX), ..Default::default() };
+        assert!(long.sanitise());
+        assert_eq!(long.advance_ms, Some(crate::model::ADVANCE_MAX_MS));
     }
 }

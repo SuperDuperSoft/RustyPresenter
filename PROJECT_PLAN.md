@@ -2116,3 +2116,42 @@ There should not be." Then "Editing a song should be MUCH easier. There should b
   default; the editor opens on Band for a live song).
 - **Not verified by a person:** the editor's "On stage" mark and Use on stage during a real service; a real
   pre-service countdown handing over to the first song.
+### December 3, 2026 — Auto-advance on editable slides (branch `pptx-advance`)
+
+The note under "PowerPoint transitions" above ("Not yet: `advTm` auto-advance, transitions in the browser output and
+the operator's small monitor") was out of date: 1.0 (`084d267`) already gave picture decks (PowerPoint as pictures,
+.odp) each slide's "After" time, the phone remote's live picture its transitions (`web/remote.js`, `/remote/status`
+`current.transition`) and the operator's live monitor Fade/Through black/Push/Wipe. The one gap left was editable
+slides (PowerPoint, LibreOffice and Keynote as designed slides), which dropped the time.
+- **Designed slides keep their time:** `Design::advance_ms` (saved only when set, at most an hour). The .pptx reader
+  takes `advTm` from the chosen `<p:transition>` (mc:Choice first), the .odp reader the page's automatic duration.
+  In the room the slide's last step (once its click builds are done) turns by itself after that time, using the same
+  auto-advance as picture decks. Keynote's reader reads no transitions or times, so nothing there.
+- **Slide editor:** "Auto-advance after (s)" (empty: Off) under the transition, the same words as Item edit's deck
+  rows; "Use on every slide" copies it with the transition; a new slide keeps it like the transition; typing it is one
+  Undo step.
+- **Tests:** `import::pptx_design::…a_slides_after_time_turns_it_by_itself` (mc:Choice/Fallback and a bare time),
+  `import::odp_design::…notes_transitions_and_times_follow_the_shown_pages`, `design::slide_tests` (only the last
+  step turns; saved only when set; kept under an hour), `design::edit::…a_slides_auto_advance_is_set_copied_and_undone`,
+  `ui::dialogs::design_editor::…a_slides_auto_advance_is_typed_shown_and_saved`.
+- **Not verified by a person:** a real timed .pptx imported as editable slides and run live; the new field's look in
+  the slide editor. The new field reuses texts already translated.
+
+### December 3, 2026 — Auto-advance review fixes (branch `pptx-advance`)
+
+- **A live slide's time or notes can change quietly:** what the room draws (`Design::at_step`) no longer carries the
+  slide's notes or time; they sit only on the slide itself, as they do for picture decks. Changing only those while
+  the item is live is taken in quietly with the new time, not a "slide lost" banner that sent Update screen back to
+  slide 1.
+- **Undo while typing the seconds:** seconds that are not a number yet (".") no longer make the next real change share
+  an Undo step with the change before it. The editor now keeps a step the first time a field really changes.
+- **PowerPoint's "Use Timings" off:** when a deck's `presProps.xml` says `useTimings="0"`, its "After" times are left
+  out (picture and editable imports); the transitions stay.
+- **Animations first:** a slide's time is never shorter than its last step's animations (and, on a slide's first step,
+  the transition they come in after), so the slide does not turn while things are still coming in.
+- **Left as it is:** "Use on every slide" still copies the time with the transition, as Item edit's "Use for all
+  slides" does; Undo brings the old times back.
+- **Tests:** `design::slide_tests::…a_short_time_waits_for_the_last_steps_animations`,
+  `…changing_a_live_slides_time_or_notes_keeps_it_on_screen`, `design::edit::…seconds_that_are_not_a_number_yet…`,
+  `import::transitions::…after_times_are_left_out_when_use_timings_is_off`, and the same in `import::pptx_design`.
+- **Not verified by a person:** a real deck with "Use Timings" off, and a live edit of a slide's time on a real screen.

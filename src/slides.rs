@@ -416,8 +416,17 @@ pub fn design_slides(designs: &[crate::design::Design]) -> Vec<Slide> {
         for step in 0..=steps {
             let label = if step == 0 { crate::design::strings::slide_name(i + 1) } else { crate::design::strings::build_name(i + 1, step, steps) };
             let play = d.play(step).map(Box::new);
+            // A slide's own time ("After" in PowerPoint) runs once it is fully built: its last step turns by itself,
+            // but not before that step's animations are over (and, on a slide's first step, the transition they come
+            // in after), as PowerPoint waits for them.
+            let animating = play.as_ref().map_or(0, |p| {
+                let lead = if step == 0 && d.transition.kind != crate::design::TransitionKind::Cut { d.transition.ms } else { 0 };
+                lead.saturating_add(p.duration_ms())
+            });
+            let advance = if step == steps { d.advance_ms.map(|ms| ms.max(animating).min(crate::model::ADVANCE_MAX_MS)) } else { None };
             let mut slide = Slide::new(label, SlideContent::Design { design: d.at_step(step), step, steps, play });
             slide.notes = d.notes.clone();
+            slide.advance_ms = advance;
             out.push(slide);
         }
     }
